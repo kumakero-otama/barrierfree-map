@@ -497,7 +497,8 @@ function createOsmChangesHandler({ sendJson, serviceClientFactory = createServic
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
       // HTTP body may start streaming immediately, so capture it before awaiting DB initialization.
       const isExecutionRequest = req.method === "POST" && (/\/api\/osm\/plans\/[^/]+\/(execute|execute-revert)$/.test(url.pathname) || /\/api\/osm\/records\/[^/]+\/(publish|revert)$/.test(url.pathname) || /\/api\/osm\/reviews\/[^/]+\/(approve|reject|reopen|refit)$/.test(url.pathname));
-      const pendingBody = (["/api/osm/plans", "/api/osm/split-plan"].includes(url.pathname) || isExecutionRequest) && req.method === "POST"
+      const isReviewNoteRequest = req.method === "POST" && /\/api\/osm\/reviews\/[^/]+\/(memo|hold)$/.test(url.pathname);
+      const pendingBody = (["/api/osm/plans", "/api/osm/split-plan"].includes(url.pathname) || isExecutionRequest || isReviewNoteRequest) && req.method === "POST"
         ? readJson(req)
         : null;
       await ensureSchema();
@@ -715,7 +716,6 @@ function createOsmChangesHandler({ sendJson, serviceClientFactory = createServic
           }
           if (action === "reject") {
             const reason = String(body && body.reason || "").trim().slice(0, 1000);
-            if (!reason) { sendJson(res, 400, { error: "rejection_reason_required" }); return; }
             await saveReviewTransition(`UPDATE osmchange.review_queue SET review_status='rejected',rejection_reason=?,
               reviewer_user_id=?,reviewed_at=NOW(),updated_at=NOW() WHERE review_id=?`, [reason, req.authUserId, reviewId],
             reviewId, "rejected", req.authUserId, { reason });
