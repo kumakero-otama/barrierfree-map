@@ -769,8 +769,8 @@ paths:
         - 未登録コードは `roadinfo.road_info_tag` に新規作成
         - 解決されたタグは `roadinfo.road_info_point_tag` に紐付け（重複は無視）
         - 既存ポイントへのコメント・タグ・画像の追記は、ポイント状態の変更とは別の権限として扱います
-        - 既存ポイントの状態変更（完了タグによる `inactive` を含む）は、作成者本人または環境変数で明示したGoogle管理者だけが実行できます
-        - 完了タグ（code: `complete` / `completed` / `done` / `resolved` / `inactive` または label_ja: `完了`）が含まれる場合、対象ポイントの `roadinfo.road_info_point.status` は `inactive` に更新されます
+        - 既存ポイントの状態変更（完了タグによる `hidden` を含む）は、作成者本人または環境変数で明示したGoogle管理者だけが実行できます
+        - 完了タグ（code: `complete` / `completed` / `done` / `resolved` / `inactive` または label_ja: `完了`）が含まれる場合、対象ポイントの `roadinfo.road_info_point.status` は `hidden` に更新されます。旧状態指定 `inactive` も `hidden` として受け付けます
         - `status = deleted` を指定した場合は、タグ解決・note追加・media追加を行わず、対象ポイントの `roadinfo.road_info_point.status` 更新だけを実行します
         また、投稿成功時に対象ポイントの `roadinfo.road_info_point.updated_at` を更新します。
       security:

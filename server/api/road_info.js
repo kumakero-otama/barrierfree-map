@@ -5,9 +5,10 @@ const { createDbPool } = require("../db");
 const { resolveAuthenticatedUserId } = require("../auth_user");
 const { loadRoadInfoConfig } = require("../road_info_config");
 const { isRoadInfoAdmin, isPointOwner } = require("../road_info_authorization");
+const { ROAD_INFO_MAX_BODY_BYTES } = require("../road_info_limits");
 
 const UPLOAD_ROOT = path.join(__dirname, "..", "..", "uploads", "road_info_media");
-// これらのコードは「問題解決済み」とみなし、ポイント状態も inactive へ寄せる。
+// 完了はDB制約が許すhiddenへ寄せる（詳細・履歴を残し、地図一覧から除外）。
 const COMPLETION_TAG_CODES = new Set(["complete", "completed", "done", "resolved", "inactive"]);
 let submissionKeySchemaReady = null;
 
@@ -35,15 +36,22 @@ function parseJsonBody(req, callback) {
     callback(err, payload);
   };
 
-  let body = "";
+  const chunks = [];
+  let bodyBytes = 0;
   req.on("data", (chunk) => {
-    body += chunk;
-    if (body.length > 30 * 1024 * 1024) {
+    if (done) return;
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bodyBytes += buffer.length;
+    if (bodyBytes > ROAD_INFO_MAX_BODY_BYTES) {
+      chunks.length = 0;
       finish(new Error("payload_too_large"));
-      req.destroy();
+      return;
     }
+    chunks.push(buffer);
   });
   req.on("end", () => {
+    if (done) return;
+    const body = Buffer.concat(chunks).toString("utf8");
     if (!body) {
       finish(null, {});
       return;
@@ -79,6 +87,8 @@ function normalizePointStatus(rawStatus) {
     return null;
   }
   const normalized = rawStatus.trim().toLowerCase();
+  // 旧クライアントとの互換性。inactiveはDBの許可値ではない。
+  if (normalized === "inactive") return "hidden";
   if (normalized === "active" || normalized === "inactive" || normalized === "hidden" || normalized === "deleted") {
     return normalized;
   }
@@ -254,6 +264,12 @@ function parseDataUrl(dataUrl, maxImageBytes) {
   if (!mimeType.startsWith("image/")) {
     throw new Error("invalid_image_type");
   }
+  if (match[2].length > 4 * Math.ceil(maxImageBytes / 3)) {
+    throw new Error("image_too_large");
+  }
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(match[2])) {
+    throw new Error("invalid_image_data");
+  }
   const binary = Buffer.from(match[2], "base64");
   if (!binary.length) {
     throw new Error("invalid_image_data");
@@ -295,28 +311,17 @@ async function saveImage(image, index, maxImageBytes) {
   };
 }
 
-// 受信JSONを安全にログ化する（巨大なdataUrlは長さのみ記録）。
+// 投稿本文・位置・画像名などの私的情報はログに残さない。
 function buildRoadInfoPayloadLog(body) {
   if (!body || typeof body !== "object") {
-    return body;
+    return { validObject: false };
   }
-  const summary = {
-    pointId: Object.prototype.hasOwnProperty.call(body, "pointId") ? body.pointId : undefined,
-    lat: Object.prototype.hasOwnProperty.call(body, "lat") ? body.lat : undefined,
-    lng: Object.prototype.hasOwnProperty.call(body, "lng") ? body.lng : undefined,
-    status: Object.prototype.hasOwnProperty.call(body, "status") ? body.status : undefined,
-    tagIds: Array.isArray(body.tagIds) ? body.tagIds : undefined,
-    detail: typeof body.detail === "string" ? body.detail : undefined,
+  return {
+    existingPoint: Number.isInteger(Number(body.pointId)) && Number(body.pointId) > 0,
+    tagCount: Array.isArray(body.tagIds) ? body.tagIds.length : 0,
+    detailBytes: typeof body.detail === "string" ? Buffer.byteLength(body.detail) : 0,
+    imageCount: Array.isArray(body.images) ? body.images.length : 0,
   };
-
-  if (Array.isArray(body.images)) {
-    summary.images = body.images.map((image) => ({
-      name: image && image.name ? image.name : null,
-      dataUrlLength: image && typeof image.dataUrl === "string" ? image.dataUrl.length : null,
-    }));
-  }
-
-  return summary;
 }
 
 function createRoadInfoHandler({ sendJson }) {
@@ -526,10 +531,12 @@ function createRoadInfoHandler({ sendJson }) {
     parseJsonBody(req, async (parseErr, body) => {
       if (parseErr) {
         const code = parseErr.message === "payload_too_large" ? "payload_too_large" : "invalid_json";
-        sendJson(res, 400, { error: code });
+        sendJson(res, code === "payload_too_large" ? 413 : 400, { error: code });
         return;
       }
-      console.log("[road_info] received_payload:", JSON.stringify(buildRoadInfoPayloadLog(body)));
+      console.log("[road_info] received_payload:", JSON.stringify({
+        ...buildRoadInfoPayloadLog(body), requestId: req.securityRequestId || null,
+      }));
 
       const pointIdFromBody = Number(body && body.pointId);
       const lat = Number(body && body.lat);
@@ -554,6 +561,14 @@ function createRoadInfoHandler({ sendJson }) {
           sendJson(res, 400, { error: "invalid_coordinates" });
           return;
         }
+      }
+
+      // 不正画像はトランザクションやファイル作成を始める前に拒否する。
+      try {
+        for (const image of images) parseDataUrl(image && image.dataUrl, maxImageBytes);
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+        return;
       }
 
       try {
@@ -647,7 +662,7 @@ function createRoadInfoHandler({ sendJson }) {
         }
         let nextStatus = statusRequested;
         if (statusRequested !== "hidden" && statusRequested !== "deleted" && (completionByRequest || completionByDb)) {
-          nextStatus = "inactive";
+          nextStatus = "hidden";
         }
 
         // コメント・タグ・画像の追記は他ユーザーにも許可する一方、地図から消える状態変更は

@@ -3,6 +3,7 @@ const path = require("path");
 const { extractBearerToken, verifyAccessToken } = require("../auth_token");
 const { createLogger } = require("../logger");
 const { assertSecurityConfiguration } = require("./security_config");
+const { ROAD_INFO_MAX_BODY_BYTES } = require("../road_info_limits");
 
 const WINDOW_MS = 60 * 1000;
 const counters = new Map();
@@ -97,7 +98,8 @@ function createDevApiGuard({ sendJson, logDir, allowedOrigins, verifyAdminSessio
     // 5MBの画像はBase64化で約6.7MBになるため、JSONの付帯情報を含めて8MBまで許可する。
     const maxBodyBytes = isProfileWriteRoute
       ? 8 * 1024 * 1024
-      : pathname === "/api/osm/split-plan" ? 1024 * 1024 : 128 * 1024;
+      : pathname === "/api/road-info" && req.method === "POST" ? ROAD_INFO_MAX_BODY_BYTES
+        : pathname === "/api/osm/split-plan" ? 1024 * 1024 : 128 * 1024;
     if (Number.isFinite(contentLength) && contentLength > maxBodyBytes) {
       log("BODY_REJECTED", req, { contentLength, maxBodyBytes });
       sendJson(res, 413, { error: "payload_too_large", requestId: req.securityRequestId });
@@ -108,7 +110,8 @@ function createDevApiGuard({ sendJson, logDir, allowedOrigins, verifyAdminSessio
     // 認証・PRO更新は、後段で認証DBを確認してから本文readerを登録する。
     // ここでdata listenerを付けると、その待ち時間に本文を先に消費してしまい
     // 後段がendを受け取れずタイムアウトするため、Content-Length検査だけにする。
-    const delayedBodyReaderRoute = isProfileWriteRoute || pathname === "/api/pro-status";
+    const delayedBodyReaderRoute = isProfileWriteRoute || pathname === "/api/pro-status"
+      || (pathname === "/api/road-info" && req.method === "POST");
     if (!pathname.startsWith("/api/admin/") && !delayedBodyReaderRoute) {
       let streamedBytes = 0;
       req.on("data", (chunk) => {
