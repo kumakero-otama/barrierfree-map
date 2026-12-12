@@ -407,6 +407,8 @@ const handleAdminDatabase = createAdminDatabaseHandler({ sendJson });
 const handleFittingReplay = createFittingReplayHandler({ sendJson });
 const handleRecordReplay = createRecordReplayHandler({ sendJson });
 const adminSession = createAdminSession({ sendJson });
+const alphaSharing = process.env.STEPBY_ALPHA_AUTH === "true"
+  ? require("./server/api/alpha_sharing")({sendJson}) : null;
 
 const guardDevApi = createDevApiGuard({
   sendJson,
@@ -430,6 +432,13 @@ function handleRequest(req, res) {
   }
   if (!guardDevApi(req, res)) {
     return;
+  }
+  if (alphaSharing) {
+    const url = new URL(req.url, "http://localhost");
+    if (url.pathname.startsWith("/api/alpha-sharing/")) {
+      void alphaSharing(req, res, url);
+      return;
+    }
   }
 
   // APIパスを先に判定し、それ以外は静的配信へフォールバックする。
