@@ -1,6 +1,7 @@
 const { createDbPool } = require("../db");
 const { resolveAuthenticatedUserId } = require("../auth_user");
 const { ensureProTagSchema } = require("../pro_record_policy");
+const { buildPublicRoadOverlay } = require("../alpha_road_overlay");
 
 // 保存済み経路一覧を返す API ハンドラを生成し、必要なら認証ユーザーで絞り込む。
 function createRecordsHandler({ sendJson }) {
@@ -129,11 +130,25 @@ function createRecordsHandler({ sendJson }) {
       query += " ORDER BY sp.created_at DESC";
 
       const [paths] = await pool.query(query, params);
+      let publicOverlay;
+      const publicIds = alpha ? [...new Set(paths.filter(p => p.publication_level === 2).map(p => p.session_id))] : [];
+      // 大きな範囲とメタデータを持たない過去データは元の表示を維持する。
+      if (publicIds.length > 0 && publicIds.length <= 500) {
+        try {
+          const [snapshots] = await pool.query(`SELECT record_id,way_id,way_version,full_coordinates,
+            segment_from,segment_to,tactile_side,original_tags FROM tactile.way_snapshots
+            WHERE record_id=ANY(?::uuid[]) LIMIT 5001`, [publicIds]);
+          if (snapshots.length <= 5000) publicOverlay = buildPublicRoadOverlay(paths,snapshots);
+        } catch (error) {
+          console.warn("alpha_road_overlay_fallback", error.code || "query_failed");
+        }
+      }
 
       sendJson(res, 200, {
         success: true,
         count: paths.length,
-        paths: paths
+        paths: paths,
+        ...(publicOverlay ? {publicOverlay} : {})
       });
     } catch (err) {
       console.error("records_fetch_error", err.message);

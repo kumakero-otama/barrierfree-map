@@ -39,16 +39,20 @@ async function main() {
     const tags = await expect(a,"/api/tactile-tags",null,200);
     const tagId = tags.tags.find(tag => tag.code === "tactile_paving").id;
     const paths = "/api/records?centerLat=0&centerLng=0&radiusKm=2";
-    async function makeProvisional(actor) {
+    async function makeProvisional(actor, from=0, to=.4) {
       const sessionId = randomUUID();
       await expect(actor,"/api/session/start",{sessionId},200);
       sessions.push({sessionId,actor});
       // ここではフィッティングの外部依存を隔離し、経路保存後の公開制御を検証する。
       await pool.query("INSERT INTO tactile.session_paths(session_id,geom,source) VALUES(?,ST_GeogFromText('SRID=4326;LINESTRING(0 0,0.001 0)'),'browser') RETURNING session_id",[sessionId]);
+      await pool.query(`INSERT INTO tactile.way_snapshots(snapshot_id,record_id,segment_order,way_id,way_version,node_ids,
+        full_coordinates,segment_from,segment_to,original_tags,tactile_side)
+        VALUES(?,?,0,9223372036854775805,1,'[1,2]'::jsonb,'[[0,0],[0.001,0]]'::jsonb,?::jsonb,?::jsonb,'{}'::jsonb,'left') RETURNING snapshot_id`,
+        [randomUUID(),sessionId,...[from,to].map(fraction => JSON.stringify({kind:"projection",segmentIndex:0,fraction}))]);
       await expect(actor,"/api/session-tags",{sessionId,tagId},201);
       return sessionId;
     }
-    const privateId = await makeProvisional(a);
+    const privateId = await makeProvisional(a,.6,.9);
     const detail = "/api/tactile-session-info?sessionId=" + privateId;
     assert.ok(!(await expect(c,paths,null,200)).paths.some(row => row.session_id === privateId));
     await expect(c,detail,null,404);
@@ -70,10 +74,18 @@ async function main() {
     await expect(b,"/api/session/end",{sessionId:publicId,publicationLevel:0},403);
     assert.equal((await expect(b,"/api/session/end",{sessionId:publicId},200)).publicationLevel,2);
     assert.ok((await expect(c,paths,null,200)).paths.some(row => row.session_id === publicId));
+    const overlapId = await makeProvisional(b,.2,.7);
+    await expect(b,"/api/session/end",{sessionId:overlapId},200);
+    const overlay = (await expect(c,paths,null,200)).publicOverlay;
+    assert.ok(overlay.coveredSessionIds.includes(publicId) && overlay.coveredSessionIds.includes(overlapId));
+    assert.ok(!overlay.coveredSessionIds.includes(privateId));
+    assert.ok(overlay.lines.some(line => line.length === 2 && line[0][0] === 0 &&
+      Math.abs(line[1][0] - 0.0007) < 1e-12));
     const ranking = await expect(c,"/api/public/tactile-ranking",null,200);
     assert.ok(!ranking.ranking.some(row => row.username === prefix+"a"));
   } finally {
     for (const {sessionId,actor} of sessions) {
+      await pool.query("DELETE FROM tactile.way_snapshots w USING tactile.sessions s WHERE w.record_id=s.session_id AND s.session_id=? AND s.user_id=?",[sessionId,actor]);
       await pool.query("DELETE FROM tactile.session_paths p USING tactile.sessions s WHERE p.session_id=s.session_id AND s.session_id=? AND s.user_id=?",[sessionId,actor]);
       await pool.query("DELETE FROM tactile.sessions WHERE session_id=? AND user_id=?",[sessionId,actor]);
     }
