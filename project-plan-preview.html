@@ -663,6 +663,7 @@
         <p>α版は現行UI0のコピーをMacの専用ポート8797から配信し、Tailscale Serveの8443でTailnet内だけに公開する。APIはMacのループバック8796からSSHトンネルを経由し、Google Cloudのα専用Node API（55531）へ接続する。</p>
         <p>Google認証はα用OAuthクライアントで受け付け、α専用PostgreSQL（55432）に保存する。公開範囲・個別共有・経路のAPIはα環境でのみ有効。OSM実送信と通知メールはロックし、本番UI・プロセス・DBは変更しない。</p>
         <p>MacのSSHトンネルは launchd の α専用ジョブで維持し、切断後は自動再接続する。Macがスリープしている間はα版を利用できない。</p>
+        <p>α専用APIのOSM読取先には、使用許可を受けている Sakura の Overpass を優先設定する。OSM書込みは引き続き無効。</p>
       </section>
     </main>
 
