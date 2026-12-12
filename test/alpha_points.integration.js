@@ -11,7 +11,7 @@ async function main() {
   const {pool} = createDbPool();
   const [db] = await pool.query("SELECT current_database() db, current_setting('port') port");
   assert.deepEqual(db[0], {db:"stepby_alpha", port:"55432"});
-  const prefix = "alpha-fixture-" + randomUUID();
+  const prefix = "alpha-fixture-" + randomUUID().replaceAll("-", "");
   const users = [];
   const points = [];
   async function call(actor, path, body) {
@@ -26,7 +26,7 @@ async function main() {
   }
   try {
     for (const suffix of ["a","b","c"]) {
-      const [rows] = await pool.query("INSERT INTO login.users(username,is_pro,is_guest) VALUES(?,true,false) RETURNING user_id",[prefix+suffix]);
+      const [rows] = await pool.query("WITH fixture AS (INSERT INTO login.users(username,is_pro,is_guest) VALUES(?,true,false) RETURNING user_id) SELECT user_id FROM fixture",[prefix+suffix]);
       users.push(rows[0].user_id);
     }
     const [a,b,c] = users, road = "/api/road-info", sharing = "/api/alpha-sharing/";
@@ -35,7 +35,9 @@ async function main() {
     assert.equal(created.status,201,JSON.stringify(created.body));
     const [pointId] = points;
     const detail = road+"?pointId="+pointId;
-    assert.equal((await call(a,detail)).body.point.publicationLevel,0);
+    const defaults = await call(a,sharing+"defaults");
+    assert.equal(defaults.body.location_level,0,"PRO defaults must be private");
+    assert.equal((await call(a,detail)).body.point.publicationLevel,0,"saved record must be private");
     assert.equal((await call(b,detail)).status,404);
     assert.equal((await call(b,road,{pointId,detail:"no access"})).status,404);
     assert.equal((await call(a,sharing+"grant",{pointId,peerId:b})).body.shared,true);
@@ -47,6 +49,10 @@ async function main() {
     assert.equal((await call(c,detail)).status,200);
     assert.equal((await call(a,road,{pointId,publicationLevel:0})).status,201);
     assert.equal((await call(c,detail)).status,404);
+    assert.equal((await call(c,sharing+"contact",{kind:"blocked",peerId:a,enabled:true})).status,200);
+    assert.equal((await call(a,sharing+"grant",{pointId,peerId:c})).body.shared,false);
+    assert.equal((await call(c,sharing+"contact",{kind:"blocked",peerId:a,enabled:false})).status,200);
+    assert.equal((await call(c,detail)).status,404);
     const list = road+"?centerLat=0&centerLng=0&radiusKm=1";
     assert.ok(JSON.stringify((await call(b,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
     assert.ok(!JSON.stringify((await call(c,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
@@ -57,8 +63,8 @@ async function main() {
       await pool.query("DELETE FROM login.users WHERE user_id=? AND strpos(username,?)=1",[actor,prefix]);
     }
     const [rows] = await pool.query("SELECT count(*)::int AS n FROM login.users WHERE strpos(username,?)=1",[prefix]);
-    assert.equal(rows[0].n,0);
+    assert.equal(rows[0].n,0,"fixture accounts must be physically removed");
   }
   console.log("alpha location ACL passed; fixtures removed");
 }
-main().then(() => process.exit(0), error => {console.error(error.message);process.exit(1);});
+main().then(() => process.exit(0), error => {console.error(error.stack);process.exit(1);});
