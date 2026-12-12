@@ -117,9 +117,12 @@ class PgCompatPool {
   }
 }
 
-// DBプールを初期化し、利用可否を呼び出し元へ返す。
+let alphaDbPool;
+// α版では接続の少ない専用DBに対し、ハンドラー間で同一プールを使う。
 function createDbPool() {
   try {
+    const alpha = process.env.STEPBY_ALPHA_AUTH === "true";
+    if (alpha && alphaDbPool) return alphaDbPool;
     const dbConfig = loadConfig();
     
     // デバッグ用：設定内容をログ出力（パスワードはマスク）
@@ -148,10 +151,12 @@ function createDbPool() {
         dbLogger.appendLog("ERROR", `DB接続テスト失敗: ${err.message} (code: ${err.code})`);
       });
     
-    return {
+    const result = {
       pool: new PgCompatPool(pool),
       error: null,
     };
+    if (alpha) alphaDbPool = result;
+    return result;
   } catch (err) {
     dbLogger.appendLog("ERROR", `DB初期化エラー: ${err.message}`);
     return { pool: null, error: err };
