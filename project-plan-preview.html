@@ -658,6 +658,11 @@
         </div>
       </section>
       </details>
+      <section aria-labelledby="alpha-topology">
+        <h2 id="alpha-topology">第6項目：α版の構成</h2>
+        <p>α版は現行UI0のコピーをMacの専用ポート8797から配信し、Tailscale Serveの8443でTailnet内だけに公開する。APIはMacのループバック8796からSSHトンネルを経由し、Google Cloudのα専用Node API（55531）へ接続する。</p>
+        <p>Google認証はα用OAuthクライアントで受け付け、α専用PostgreSQL（55432）に保存する。公開範囲・個別共有・経路のAPIはα環境でのみ有効。OSM実送信と通知メールはロックし、本番UI・プロセス・DBは変更しない。</p>
+      </section>
     </main>
 
     <footer><span>StepBy Project Roadmap</span><span>未確定事項は調査結果に合わせて更新します。</span></footer>

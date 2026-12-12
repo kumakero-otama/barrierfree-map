@@ -91,6 +91,8 @@
   <rect x="1185" y="942" width="290" height="76" rx="12" class="external"/><text x="1330" y="970" text-anchor="middle" class="body">公開Overpass API</text><text x="1330" y="994" text-anchor="middle" class="small">ローカル未収録区画だけのfallback読取</text>
   <path d="M475 980h-65" class="lineOrange"/><path d="M830 980h-65" class="lineOrange"/><path d="M1185 980h-65" class="lineOrange"/>
 
+  <text x="55" y="1060" class="small">α版（稼働中・Tailnet限定）：UI0コピー → MacのTailscale Serve :8443 → 静的配信 :8797 → SSHトンネル :8796 → Google Cloud α API :55531</text>
+  <text x="55" y="1085" class="small">α専用Google認証 → α専用 PostgreSQL :55432（共有・公開範囲・経路API）。本番データとは分離。OSM書込み・通知メールはロック。</text>
   <text x="55" y="1125" class="small">本番UI0の保存はDBと審査待ち登録まで。Google利用者の承認済み記録だけを専用OSMアカウントで送り、ゲスト記録は送らない。</text>
   <text x="1545" y="1152" text-anchor="end" class="tiny">構成変更時はこのSVGとタスクリストを同時更新する</text>
 </svg>
