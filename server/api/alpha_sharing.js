@@ -20,6 +20,34 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
     if (!actor) return sendJson(res, 401, {error:"unauthorized"});
     if (!pool) return sendJson(res, 503, {error:"database_unavailable"});
     try {
+      if (url.pathname === "/api/alpha-sharing/defaults") {
+        if (req.method === "GET") {
+          const [rows] = await pool.query("SELECT * FROM sharing.record_defaults(?)",[actor]);
+          return rows.length ? sendJson(res, 200, rows[0]) : sendJson(res, 404, {error:"user_not_found"});
+        }
+        if (req.method !== "POST") return sendJson(res, 405, {error:"method_not_allowed"});
+        const body = await readBody(req);
+        if (![0,2].includes(body?.tactileLevel) || ![0,1].includes(body?.locationLevel)) {
+          return sendJson(res, 400, {error:"invalid_publication_level"});
+        }
+        const conn = await pool.getConnection();
+        try {
+          await conn.beginTransaction();
+          const [users] = await conn.query("SELECT is_pro FROM login.users WHERE user_id=? AND is_active FOR UPDATE",[actor]);
+          if (!users.length || (users[0].is_pro !== true && body.tactileLevel !== 2)) {
+            await conn.rollback();
+            return sendJson(res, 403, {error:"publication_level_not_allowed"});
+          }
+          await conn.query(`INSERT INTO sharing.publication_defaults(user_id,tactile_level,location_level)
+            VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET tactile_level=EXCLUDED.tactile_level,
+            location_level=EXCLUDED.location_level RETURNING user_id`,[actor,body.tactileLevel,body.locationLevel]);
+          await conn.commit();
+          return sendJson(res, 200, {success:true});
+        } catch (error) {
+          await conn.rollback();
+          throw error;
+        } finally { conn.release(); }
+      }
       if (req.method === "GET" && url.pathname === "/api/alpha-sharing/users") {
         const query = (url.searchParams.get("q") || "").trim().slice(0, 50);
         const [users] = await pool.query(`SELECT u.user_id::text AS id,u.username,
