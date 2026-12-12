@@ -1,0 +1,124 @@
+"use strict";
+
+const {createDbPool} = require("../db");
+const positiveId = value => /^[1-9]\d{0,17}$/.test(String(value)) ? String(value) : null;
+const sessionId = value => typeof value === "string" &&
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : null;
+
+async function readBody(req) {
+  let bytes = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > 16384) throw new Error("invalid_route");
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { throw new Error("invalid_route"); }
+}
+
+function normalizeItems(items) {
+  if (!Array.isArray(items) || items.length > 100) throw new Error("invalid_route");
+  const keys = new Set();
+  return items.map(item => {
+    const sid = sessionId(item?.sessionId);
+    const pid = positiveId(item?.pointId);
+    const key = sid || pid;
+    if (!key || Boolean(sid) === Boolean(pid) || keys.has(key)) throw new Error("invalid_route");
+    keys.add(key);
+    return [sid,pid];
+  });
+}
+
+module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool}) {
+  return async function handleAlphaRoutes(req,res) {
+    const actor = positiveId(req.authUserId);
+    if (!actor) return sendJson(res,401,{error:"unauthorized"});
+    if (!pool) return sendJson(res,503,{error:"database_unavailable"});
+    try {
+      if (req.method === "GET") {
+        const [routes] = await pool.query(`SELECT r.id::text id,r.name,r.owner_id::text "ownerId",
+          (r.owner_id=?) "canManage",COALESCE(items.payload,'[]'::jsonb) items
+          FROM sharing.routes r LEFT JOIN LATERAL (
+            SELECT jsonb_agg(CASE WHEN i.session_id IS NOT NULL THEN jsonb_build_object('sessionId',i.session_id)
+              ELSE jsonb_build_object('pointId',i.point_id::text) END ORDER BY i.ordinal) payload
+            FROM sharing.route_items i WHERE i.route_id=r.id AND sharing.route_item_visible(?,i.session_id,i.point_id)
+          ) items ON true WHERE r.owner_id=? OR EXISTS (
+            SELECT FROM sharing.route_grants g WHERE g.route_id=r.id AND g.recipient_id=?)
+          ORDER BY r.id DESC`,[actor,actor,actor,actor]);
+        return sendJson(res,200,{routes});
+      }
+      if (req.method !== "POST") return sendJson(res,405,{error:"method_not_allowed"});
+      const body = await readBody(req);
+      const action = body?.action;
+      const rid = positiveId(body?.routeId);
+      const peer = positiveId(body?.peerId);
+      if (!["create","update","delete","share","unshare"].includes(action) ||
+          (action !== "create" && !rid) || (["share","unshare"].includes(action) && !peer)) {
+        throw new Error("invalid_route");
+      }
+      const name = typeof body.name === "string" ? body.name.trim() : null;
+      if ((action === "create" || (action === "update" && "name" in body)) &&
+          (!name || [...name].length > 100)) throw new Error("invalid_route");
+      const items = action === "create" ? normalizeItems(body.items) :
+        action === "update" && "items" in body ? normalizeItems(body.items) : null;
+      if (action === "create" && !items.length) throw new Error("invalid_route");
+
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        let routeId = rid;
+        let owner = actor;
+        if (action === "create") {
+          const [users] = await conn.query(`SELECT 1 FROM login.users WHERE user_id=? AND is_active
+            AND is_pro AND NOT COALESCE(is_guest,false) FOR UPDATE`,[actor]);
+          if (!users.length) throw new Error("route_creation_requires_pro");
+          const [insert] = await conn.query("INSERT INTO sharing.routes(owner_id,name) VALUES(?,?) RETURNING id",[actor,name]);
+          routeId = String(insert.insertId);
+        } else {
+          const [rows] = await conn.query(`SELECT owner_id::text FROM sharing.routes r WHERE id=?
+            AND (owner_id=? OR (?='update' AND EXISTS(SELECT FROM sharing.route_grants g
+              WHERE g.recipient_id=? AND g.route_id=r.id))) FOR UPDATE`,[rid,actor,action,actor]);
+          if (!rows.length) throw new Error("route_not_found");
+          owner = rows[0].owner_id;
+        }
+        let shared = false;
+        if (action === "delete") await conn.query("DELETE FROM sharing.routes WHERE id=?",[routeId]);
+        if (action === "share") {
+          const [rows] = await conn.query("SELECT sharing.grant_route(?,?,?) AS shared",[actor,peer,routeId]);
+          shared = rows[0]?.shared === true;
+        }
+        if (action === "unshare") await conn.query("DELETE FROM sharing.route_grants WHERE route_id=? AND recipient_id=?",[routeId,peer]);
+        if (action === "update" && name) await conn.query("UPDATE sharing.routes SET name=? WHERE id=?",[name,routeId]);
+        if (items) {
+          // 見えない元記録を持つ共有先が並べ替えで意図せず削除することを防止。
+          if (owner !== actor) {
+            const [hidden] = await conn.query(`SELECT 1 FROM sharing.route_items WHERE route_id=?
+              AND NOT sharing.route_item_visible(?,session_id,point_id) LIMIT 1`,[routeId,actor]);
+            if (hidden.length) throw new Error("route_has_hidden_items");
+          }
+          for (const [sid,pid] of items) {
+            const [rows] = await conn.query("SELECT sharing.route_item_visible(?,?,?) visible",[actor,sid,pid]);
+            if (!rows[0]?.visible) throw new Error("route_item_not_found");
+          }
+          await conn.query("DELETE FROM sharing.route_items WHERE route_id=?",[routeId]);
+          for (const [index,[sid,pid]] of items.entries()) {
+            await conn.query(`INSERT INTO sharing.route_items(route_id,ordinal,session_id,point_id)
+              VALUES(?,?,?,?) RETURNING route_id`,[routeId,index+1,sid,pid]);
+          }
+        }
+        await conn.commit();
+        return sendJson(res,200,{success:true,id:routeId,...(action==="share" ? {shared} : {})});
+      } catch (error) {
+        await conn.rollback();
+        throw error;
+      } finally { conn.release(); }
+    } catch (error) {
+      const status = { invalid_route:400, route_creation_requires_pro:403, route_not_found:404,
+        route_item_not_found:404,route_has_hidden_items:409 }[error.message];
+      if (status) return sendJson(res,status,{error:error.message});
+      console.error("[alpha_routes]",error.code || "request_failed");
+      return sendJson(res,500,{error:"route_failed"});
+    }
+  };
+};

@@ -409,6 +409,7 @@ const handleRecordReplay = createRecordReplayHandler({ sendJson });
 const adminSession = createAdminSession({ sendJson });
 const alphaSharing = process.env.STEPBY_ALPHA_AUTH === "true"
   ? require("./server/api/alpha_sharing")({sendJson}) : null;
+const alphaRoutes = alphaSharing ? require("./server/api/alpha_routes")({sendJson}) : null;
 
 const guardDevApi = createDevApiGuard({
   sendJson,
@@ -435,6 +436,10 @@ function handleRequest(req, res) {
   }
   if (alphaSharing) {
     const url = new URL(req.url, "http://localhost");
+    if (url.pathname === "/api/alpha-sharing/routes") {
+      void alphaRoutes(req, res);
+      return;
+    }
     if (url.pathname.startsWith("/api/alpha-sharing/")) {
       void alphaSharing(req, res, url);
       return;
