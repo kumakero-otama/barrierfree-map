@@ -4,6 +4,7 @@ const { ensureProTagSchema } = require("../pro_record_policy");
 
 // 保存済み経路一覧を返す API ハンドラを生成し、必要なら認証ユーザーで絞り込む。
 function createRecordsHandler({ sendJson }) {
+  const alpha = process.env.STEPBY_ALPHA_AUTH === "true";
   const dbResult = createDbPool();
   const pool = dbResult.pool;
   const dbError = dbResult.error;
@@ -41,6 +42,7 @@ function createRecordsHandler({ sendJson }) {
       }
 
       // 基本は全経路を取得し、検索条件があれば同じ SQL に WHERE を積み増していく。
+      const sharedContent = alpha ? "OR shared.session_id IS NOT NULL" : "";
       let query = `
         SELECT
           sp.session_id,
@@ -48,13 +50,14 @@ function createRecordsHandler({ sendJson }) {
           source,
           sp.created_at,
           ST_AsGeoJSON(sp.geom) AS geom_geojson,
-          CASE WHEN s.user_id = ?
+          ${alpha ? "s.publication_level, (shared.session_id IS NOT NULL) AS is_shared," : ""}
+          CASE WHEN s.user_id = ? ${sharedContent}
             THEN COALESCE(tag_info.all_tags,
               CASE WHEN migrated.record_id IS NOT NULL THEN ARRAY['点字ブロック']::text[] ELSE ARRAY[]::text[] END)
             ELSE COALESCE(tag_info.public_tags,
               CASE WHEN migrated.record_id IS NOT NULL THEN ARRAY['点字ブロック']::text[] ELSE ARRAY[]::text[] END)
           END AS tags,
-          CASE WHEN s.user_id = ?
+          CASE WHEN s.user_id = ? ${sharedContent}
             THEN COALESCE(tag_info.all_tag_codes,
               CASE WHEN migrated.record_id IS NOT NULL THEN ARRAY['tactile_paving']::text[] ELSE ARRAY[]::text[] END)
             ELSE COALESCE(tag_info.public_tag_codes,
@@ -67,6 +70,10 @@ function createRecordsHandler({ sendJson }) {
         LEFT JOIN tactile.sessions s ON s.session_id = sp.session_id
         LEFT JOIN osmchange.record_links osm_link ON osm_link.record_id = sp.session_id
         LEFT JOIN migration.legacy_record_sources migrated ON migrated.record_id = sp.session_id
+        ${alpha ? `LEFT JOIN LATERAL (
+          SELECT g.session_id FROM sharing.grants g
+          WHERE g.session_id=s.session_id AND g.recipient_id=? AND s.ended_at IS NOT NULL LIMIT 1
+        ) AS shared ON TRUE` : ""}
         LEFT JOIN LATERAL (
           SELECT
             ARRAY_AGG(t.label_ja ORDER BY t.sort_order ASC, t.id ASC) AS all_tags,
@@ -83,13 +90,19 @@ function createRecordsHandler({ sendJson }) {
         ) AS tag_info ON TRUE
       `;
       const params = [currentUserId, currentUserId];
+      if (alpha) params.push(currentUserId);
       const whereClauses = [];
 
       whereClauses.push("s.is_active = true");
       // 非公開タグだけの経路は、座標も含め所有者以外へ返さない。
       // 旧記録の公開扱いは、移行元が明示され、非公開タグがない場合だけ許可する。
-      whereClauses.push(`(s.user_id = ? OR COALESCE(tag_info.has_public, FALSE)
-        OR (migrated.record_id IS NOT NULL AND NOT COALESCE(tag_info.has_private, FALSE)))`);
+      const legacyPublic = `COALESCE(tag_info.has_public, FALSE)
+        OR (migrated.record_id IS NOT NULL AND NOT COALESCE(tag_info.has_private, FALSE))`;
+      whereClauses.push(alpha
+        ? `(s.user_id = ? OR (s.ended_at IS NOT NULL AND
+            (shared.session_id IS NOT NULL OR s.publication_level=2))
+            OR (s.publication_level IS NULL AND (${legacyPublic})))`
+        : `(s.user_id = ? OR ${legacyPublic})`);
       params.push(currentUserId);
 
       // 中心点と半径が揃っている場合だけ、PostGIS の距離検索を有効にする。
@@ -105,7 +118,7 @@ function createRecordsHandler({ sendJson }) {
       }
       if (mineOnly) {
         // mine=1 のときは認証済みユーザーの経路だけへ制限する。
-        whereClauses.push("s.user_id = ?");
+        whereClauses.push(alpha ? "(s.user_id = ? OR (s.ended_at IS NOT NULL AND shared.session_id IS NOT NULL))" : "s.user_id = ?");
         params.push(currentUserId);
       }
 

@@ -82,6 +82,7 @@ function validateElements(value) {
 }
 
 function createOsmChangesHandler({ sendJson, serviceClientFactory = createServiceAccountOsmClient, reconcileSavedRecords = false }) {
+  const alpha = process.env.STEPBY_ALPHA_AUTH === "true";
   const { pool, error: dbError } = createDbPool();
   let initialized = false;
   let schemaPromise = null;
@@ -91,7 +92,8 @@ function createOsmChangesHandler({ sendJson, serviceClientFactory = createServic
     return schemaPromise;
   }
 
-  if (reconcileSavedRecords && pool) {
+  // αでは未確定・非公開データを旧ルールで自動回収せず、通知も外部へ出さない。
+  if (reconcileSavedRecords && pool && !alpha) {
     const { recover, recoverReviews } = require("../../tools/recover_saved_record_tags");
     const { startSavedRecordReconciler } = require("../osm/saved_record_reconciler");
     startSavedRecordReconciler({ pool, ensureSchema, recover, recoverReviews, deliverNotification });
@@ -635,9 +637,11 @@ function createOsmChangesHandler({ sendJson, serviceClientFactory = createServic
           );
           const review = await enqueueReview(conn, { recordId, planId, actorUserId: req.authUserId });
           await conn.commit();
-          const notification = await queueNotification(pool, review.review_id);
-          void deliverNotification(pool, { ...notification, reviewId: review.review_id })
-            .catch((notificationError) => console.error("[osm_review] notification_failed", notificationError.message));
+          if (!alpha) {
+            const notification = await queueNotification(pool, review.review_id);
+            void deliverNotification(pool, { ...notification, reviewId: review.review_id })
+              .catch((notificationError) => console.error("[osm_review] notification_failed", notificationError.message));
+          }
         } catch (transactionError) {
           await conn.rollback();
           throw transactionError;
@@ -706,6 +710,7 @@ function createOsmChangesHandler({ sendJson, serviceClientFactory = createServic
             sendJson(res, 200, { success: true, reviewId, status: action === "hold" ? "held" : review.review_status, osmSent: false }); return;
           }
           if (action === "retry-notification") {
+            if (alpha) { sendJson(res, 403, { error: "alpha_notifications_disabled" }); return; }
             const [notifications] = await pool.query(`SELECT notification_id,review_id,recipient FROM osmchange.review_notifications
               WHERE review_id=? ORDER BY created_at DESC LIMIT 1`, [reviewId]);
             const notification = notifications[0]
@@ -798,6 +803,7 @@ function createOsmChangesHandler({ sendJson, serviceClientFactory = createServic
 
       if (parts[0] === "api" && parts[1] === "osm" && parts[2] === "review-notifications" && parts[3] === "retry") {
         if (!(await isReviewAdmin(pool, req.authUserId))) { sendJson(res, 403, { error: "review_admin_required" }); return; }
+        if (alpha) { sendJson(res, 403, { error: "alpha_notifications_disabled" }); return; }
         const results = await retryFailedNotifications(pool, 20);
         sendJson(res, 200, { success: true, attempted: results.length, sent: results.filter(item => item.sent).length }); return;
       }

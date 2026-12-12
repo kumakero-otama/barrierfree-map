@@ -75,10 +75,12 @@ function createStatsHandler({ sendJson }) {
                 ON u.user_id = s.user_id
              WHERE s.is_active = true
                AND u.is_active = true
+               ${process.env.STEPBY_ALPHA_AUTH === "true" ? "AND (s.publication_level IS NULL OR (s.publication_level=2 AND s.ended_at IS NOT NULL))" : ""}
                AND s.started_at < (?::timestamptz AT TIME ZONE 'UTC')) AS total_tactile_length_meters,
            (SELECT COUNT(*)
               FROM roadinfo.road_info_point
              WHERE status IN ('active', 'hidden')
+               ${process.env.STEPBY_ALPHA_AUTH === "true" ? "AND COALESCE(publication_level,1)=1" : ""}
                AND created_at < ?::timestamptz) AS total_road_info_posts`,
         [jstExclusiveEnd(targetDate), jstExclusiveEnd(targetDate), jstExclusiveEnd(targetDate)]
       );

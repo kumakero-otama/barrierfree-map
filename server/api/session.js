@@ -25,6 +25,7 @@ function validateSessionId(sessionId, sendJson, res) {
 
 // セッション開始・終了・キャンセル・論理削除・メモ更新を集約した API を作る。
 function createSessionHandler({ sendJson, deletedSessionKeys, canceledSessionIds }) {
+  const alpha = process.env.STEPBY_ALPHA_AUTH === "true";
   const dbResult = createDbPool();
   const pool = dbResult.pool;
   const dbError = dbResult.error;
@@ -137,8 +138,8 @@ function createSessionHandler({ sendJson, deletedSessionKeys, canceledSessionIds
       sessionLogger.appendLog("SESSION_START", `${sessionId},user_id=${userId},${startedAt}`);
 
       const [result] = await pool.query(
-        `INSERT INTO tactile.sessions (session_id, user_id, started_at, ended_at)
-         VALUES (?, ?, ?, NULL)
+        `INSERT INTO tactile.sessions (session_id, user_id, started_at, ended_at${alpha ? ", publication_level" : ""})
+         VALUES (?, ?, ?, NULL${alpha ? ", 0" : ""})
          ON CONFLICT (session_id) DO UPDATE
            SET started_at = EXCLUDED.started_at
            WHERE tactile.sessions.user_id = EXCLUDED.user_id
@@ -166,6 +167,11 @@ function createSessionHandler({ sendJson, deletedSessionKeys, canceledSessionIds
       return;
     }
 
+    if (alpha && data.publicationLevel !== undefined && ![0, 2].includes(data.publicationLevel)) {
+      sendJson(res, 400, { error: "invalid_publication_level" });
+      return;
+    }
+
     sessionLogger.appendLog("SESSION_END", `${sessionId},${endedAt}`);
 
     if (!pool) {
@@ -178,6 +184,19 @@ function createSessionHandler({ sendJson, deletedSessionKeys, canceledSessionIds
       if (!userId) {
         sendJson(res, 401, { error: "unauthorized" });
         return;
+      }
+
+      if (alpha) {
+        const [rows] = await pool.query(
+          "SELECT sharing.finish_tactile_session(?::uuid,?,?::timestamptz,?::smallint) AS result",
+          [sessionId, userId, endedAt, data.publicationLevel ?? null]
+        );
+        const result = rows[0]?.result;
+        if (result === -1) return sendJson(res, 404, { error: "session_not_found_or_forbidden" });
+        if (result === -2) return sendJson(res, 403, { error: "publication_level_not_allowed" });
+        if (result === -3) return sendJson(res, 409, { error: "session_path_or_tags_required" });
+        if (result !== 0 && result !== 2) throw new Error("unexpected_publication_result");
+        return sendJson(res, 200, { success: true, sessionId, updated: 1, publicationLevel: result });
       }
 
       const [result] = await pool.query(
@@ -351,8 +370,12 @@ function createSessionHandler({ sendJson, deletedSessionKeys, canceledSessionIds
       sessionLogger.appendLog("SESSION_MEMO", `${sessionId},user_id=${userId}`);
       // メモ更新は単一 UPDATE に限定し、所有者一致しない場合は 404 にする。
       const [result] = await pool.query(
-        "UPDATE tactile.sessions SET memo = ? WHERE session_id = ? AND user_id = ?",
-        [memo, sessionId, userId]
+        alpha
+          ? `UPDATE tactile.sessions s SET memo = ? WHERE s.session_id = ? AND s.is_active
+             AND (s.user_id = ? OR (s.ended_at IS NOT NULL AND EXISTS
+             (SELECT 1 FROM sharing.grants g WHERE g.session_id=s.session_id AND g.recipient_id=?)))`
+          : "UPDATE tactile.sessions SET memo = ? WHERE session_id = ? AND user_id = ?",
+        alpha ? [memo, sessionId, userId, userId] : [memo, sessionId, userId]
       );
       const updated = result.affectedRows || 0;
       if (updated < 1) {

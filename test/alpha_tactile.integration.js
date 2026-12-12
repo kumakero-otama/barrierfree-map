@@ -1,0 +1,84 @@
+"use strict";
+const assert = require("node:assert/strict");
+const {randomUUID} = require("node:crypto");
+const {createDbPool} = require("../server/db");
+const {createAccessToken} = require("../server/auth_token");
+
+// αループバック専用。架空座標を使い、OSM送信・メール送信は行わない。
+async function main() {
+  if (process.env.STEPBY_ALPHA_AUTH !== "true") throw Error("alpha only");
+  const base = new URL(process.env.TEST_API_URL);
+  if (base.hostname !== "127.0.0.1" || base.port !== "55531") throw Error("alpha loopback only");
+  const {pool} = createDbPool();
+  const [db] = await pool.query("SELECT current_database() db, current_setting('port') port");
+  assert.deepEqual(db[0], {db:"stepby_alpha", port:"55432"});
+  const prefix = "alpha-tactile-test-" + randomUUID().replaceAll("-", "");
+  const users = [];
+  const sessions = [];
+  async function call(actor, path, body) {
+    const response = await fetch(new URL(path, base), {
+      method: body ? "POST" : "GET",
+      headers: {"Authorization": "Bearer " + createAccessToken(actor, {expiresInSeconds:120}),
+        "Content-Type":"application/json"},
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(12000),
+    });
+    return {status: response.status, body: await response.json()};
+  }
+  async function expect(actor, path, body, status) {
+    const result = await call(actor, path, body);
+    assert.equal(result.status, status, path + ": " + JSON.stringify(result.body));
+    return result.body;
+  }
+  try {
+    for (const [suffix, pro] of [["a",true],["b",false],["c",false]]) {
+      const [rows] = await pool.query("WITH fixture AS (INSERT INTO login.users(username,is_pro,is_guest) VALUES(?,?,false) RETURNING user_id) SELECT user_id FROM fixture",[prefix+suffix,pro]);
+      users.push(rows[0].user_id);
+    }
+    const [a,b,c] = users;
+    const tags = await expect(a,"/api/tactile-tags",null,200);
+    const tagId = tags.tags.find(tag => tag.code === "tactile_paving").id;
+    const paths = "/api/records?centerLat=0&centerLng=0&radiusKm=2";
+    async function makeProvisional(actor) {
+      const sessionId = randomUUID();
+      await expect(actor,"/api/session/start",{sessionId},200);
+      sessions.push({sessionId,actor});
+      // ここではフィッティングの外部依存を隔離し、経路保存後の公開制御を検証する。
+      await pool.query("INSERT INTO tactile.session_paths(session_id,geom,source) VALUES(?,ST_GeogFromText('SRID=4326;LINESTRING(0 0,0.001 0)'),'browser') RETURNING session_id",[sessionId]);
+      await expect(actor,"/api/session-tags",{sessionId,tagId},201);
+      return sessionId;
+    }
+    const privateId = await makeProvisional(a);
+    const detail = "/api/tactile-session-info?sessionId=" + privateId;
+    assert.ok(!(await expect(c,paths,null,200)).paths.some(row => row.session_id === privateId));
+    await expect(c,detail,null,404);
+    await expect(a,"/api/session/memo",{sessionId:privateId,memo:"owner content"},200);
+    assert.equal((await expect(a,"/api/session/end",{sessionId:privateId,publicationLevel:0},200)).publicationLevel,0);
+    await expect(a,"/api/osm/split-plan",{recordId:privateId},409);
+    assert.equal((await expect(a,"/api/alpha-sharing/grant",{sessionId:privateId,peerId:b},200)).shared,true);
+    assert.equal((await expect(b,detail,null,200)).session.memo,"owner content");
+    await expect(b,"/api/session/memo",{sessionId:privateId,memo:"shared content"},200);
+    await expect(c,"/api/session/memo",{sessionId:privateId,memo:"outsider content"},404);
+    assert.equal((await expect(a,detail,null,200)).session.memo,"shared content");
+    assert.ok((await expect(b,paths+"&mine=1",null,200)).paths.some(row => row.session_id === privateId));
+    assert.ok(!(await expect(c,paths,null,200)).paths.some(row => row.session_id === privateId));
+    await expect(c,detail,null,404);
+
+    const publicId = await makeProvisional(b);
+    await expect(b,"/api/session/end",{sessionId:publicId,publicationLevel:0},403);
+    assert.equal((await expect(b,"/api/session/end",{sessionId:publicId},200)).publicationLevel,2);
+    assert.ok((await expect(c,paths,null,200)).paths.some(row => row.session_id === publicId));
+    const ranking = await expect(c,"/api/public/tactile-ranking",null,200);
+    assert.ok(!ranking.ranking.some(row => row.username === prefix+"a"));
+  } finally {
+    for (const {sessionId,actor} of sessions) {
+      await pool.query("DELETE FROM tactile.session_paths p USING tactile.sessions s WHERE p.session_id=s.session_id AND s.session_id=? AND s.user_id=?",[sessionId,actor]);
+      await pool.query("DELETE FROM tactile.sessions WHERE session_id=? AND user_id=?",[sessionId,actor]);
+    }
+    for (const actor of users) await pool.query("DELETE FROM login.users WHERE user_id=? AND strpos(username,?)=1",[actor,prefix]);
+    const [rows] = await pool.query("SELECT count(*)::int AS n FROM login.users WHERE strpos(username,?)=1",[prefix]);
+    assert.equal(rows[0].n,0,"fixture accounts must be physically removed");
+  }
+  console.log("alpha tactile ACL passed; fixtures removed");
+}
+main().then(() => process.exit(0), error => {console.error(error.stack);process.exit(1);});

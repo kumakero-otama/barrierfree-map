@@ -475,6 +475,11 @@ function createTactileTagsHandler({ sendJson }) {
     }
 
     try {
+      const alpha = process.env.STEPBY_ALPHA_AUTH === "true";
+      const sharedContent = alpha ? " OR shared.session_id IS NOT NULL" : "";
+      const memoProjection = alpha
+        ? "CASE WHEN s.user_id = ? OR shared.session_id IS NOT NULL THEN s.memo ELSE NULL END AS memo"
+        : "CASE WHEN s.user_id = ? THEN s.memo ELSE NULL END AS memo";
       const [rows] = await pool.query(
         `SELECT s.session_id,
                 s.user_id,
@@ -492,9 +497,10 @@ function createTactileTagsHandler({ sendJson }) {
                   WHERE private_st.session_id = s.session_id AND NOT private_t.osm_exportable
                 ) AS has_private_tags,
                 m.record_id AS legacy_record_id,
-                CASE WHEN s.user_id = ? THEN s.memo ELSE NULL END AS memo,
+                ${alpha ? `s.publication_level, s.ended_at, shared.session_id AS shared_session_id,` : ""}
+                ${memoProjection},
                 CASE
-                  WHEN s.user_id = ? OR COALESCE(t.osm_exportable, FALSE)
+                  WHEN s.user_id = ? OR COALESCE(t.osm_exportable, FALSE)${sharedContent}
                   THEN t.label_ja
                   ELSE NULL
                 END AS tag_label_ja
@@ -504,14 +510,22 @@ function createTactileTagsHandler({ sendJson }) {
          LEFT JOIN migration.legacy_record_sources m ON m.record_id = s.session_id
          LEFT JOIN tactile.session_tags st ON st.session_id = s.session_id
          LEFT JOIN tactile.tags t ON t.id = st.tag_id
-         WHERE s.session_id = ?
+         ${alpha ? `LEFT JOIN LATERAL (
+           SELECT g.session_id FROM sharing.grants g
+           WHERE g.session_id=s.session_id AND g.recipient_id=? AND s.ended_at IS NOT NULL LIMIT 1
+         ) AS shared ON TRUE` : ""}
+         WHERE s.session_id = ? ${alpha ? "AND s.is_active" : ""}
          ORDER BY t.sort_order ASC, t.id ASC`,
-        [req.authUserId, req.authUserId, sessionId]
+        alpha ? [req.authUserId, req.authUserId, req.authUserId, sessionId] : [req.authUserId, req.authUserId, sessionId]
       );
       // 詳細APIでも非公開記録の存在・所有者情報を他人へ漏らさない。
       const first = rows[0];
-      if (first && Number(first.user_id) !== Number(req.authUserId)
-          && !first.has_public_tags && !(first.legacy_record_id && !first.has_private_tags)) {
+      const legacyPublic = first && (first.has_public_tags || (first.legacy_record_id && !first.has_private_tags));
+      const publiclyVisible = alpha && first?.publication_level != null
+        ? first.publication_level === 2 && Boolean(first.ended_at)
+        : legacyPublic;
+      if (first && String(first.user_id) !== String(req.authUserId)
+          && !publiclyVisible && !(alpha && first.shared_session_id)) {
         sendJson(res, 404, { error: "session_not_found" });
         return;
       }
@@ -519,6 +533,10 @@ function createTactileTagsHandler({ sendJson }) {
       if (!payload) {
         sendJson(res, 404, { error: "session_not_found" });
         return;
+      }
+      if (alpha) {
+        payload.publicationLevel = first.publication_level;
+        payload.canEditContent = String(first.user_id) === String(req.authUserId) || Boolean(first.shared_session_id);
       }
       sendJson(res, 200, {
         success: true,

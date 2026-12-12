@@ -66,6 +66,7 @@ function createTactileRankingHandler({ sendJson }) {
              ON u.user_id = s.user_id
            WHERE s.is_active = true
              AND u.is_active = true
+             ${process.env.STEPBY_ALPHA_AUTH === "true" ? "AND (s.publication_level IS NULL OR (s.publication_level=2 AND s.ended_at IS NOT NULL))" : ""}
              AND s.started_at >= (CURRENT_TIMESTAMP - (? * INTERVAL '1 day'))
            GROUP BY u.user_id, u.username, u.icon_url, u.is_guest
          ),

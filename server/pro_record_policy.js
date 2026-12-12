@@ -45,8 +45,10 @@ async function ensureProTagSchema(pool) {
 
 async function getRecordPublication(pool, recordId, userId) {
   await ensureProTagSchema(pool);
+  const alpha = process.env.STEPBY_ALPHA_AUTH === "true";
   const [rows] = await pool.query(
     `SELECT s.session_id, COALESCE(u.is_pro,FALSE) AS is_pro,
+       ${alpha ? "s.publication_level, s.ended_at," : ""}
        COALESCE(BOOL_OR(t.osm_exportable),FALSE) AS has_public_tag,
        COALESCE(BOOL_OR(NOT t.osm_exportable),FALSE) AS has_private_tag,
        COALESCE(ARRAY_AGG(t.code) FILTER (WHERE t.code IS NOT NULL),ARRAY[]::text[]) AS tag_codes
@@ -65,7 +67,9 @@ async function getRecordPublication(pool, recordId, userId) {
     hasPublicTag: Boolean(row.has_public_tag),
     hasPrivateTag: Boolean(row.has_private_tag),
     tagCodes: Array.isArray(row.tag_codes) ? row.tag_codes : [],
-    osmEligible: !row.is_pro || Boolean(row.has_public_tag),
+    osmEligible: alpha
+      ? row.publication_level === 2 && Boolean(row.ended_at) && Boolean(row.has_public_tag)
+      : !row.is_pro || Boolean(row.has_public_tag),
   };
 }
 
