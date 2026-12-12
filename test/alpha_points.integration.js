@@ -69,6 +69,9 @@ async function main() {
     assert.ok(!(await call(c,routes)).body.routes.some(r => r.id === routeId));
     assert.equal((await call(a,routes,{action:"delete",routeId})).status,200);
     assert.equal((await call(a,detail)).status,200);
+    assert.equal((await call(b,sharing+"ungrant",{pointId,peerId:c})).body.removed,false);
+    assert.equal((await call(a,sharing+"ungrant",{pointId,peerId:b})).body.removed,true);
+    assert.equal((await call(b,detail)).status,404);
   } finally {
     for (const actor of users) {
       await pool.query("DELETE FROM roadinfo.submission_keys WHERE user_id=?",[actor]);

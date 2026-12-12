@@ -494,8 +494,9 @@ function createRoadInfoHandler({ sendJson }) {
                          ?
                        )`;
         if (mineOnly) {
-          query += " AND created_by = ?";
+          query += alpha ? " AND (created_by=? OR EXISTS (SELECT FROM sharing.grants mine WHERE mine.point_id=road_info_point.id AND mine.recipient_id=?))" : " AND created_by = ?";
           params.push(currentUserId);
+          if (alpha) params.push(currentUserId);
         }
         if (alpha) {
           query += " AND (COALESCE(publication_level,1)=1 OR created_by=? OR EXISTS (SELECT FROM sharing.grants g WHERE g.point_id=road_info_point.id AND g.recipient_id=?))";

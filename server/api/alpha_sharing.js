@@ -71,10 +71,17 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
         else return sendJson(res, 400, {error:"invalid_contact_kind"});
         return sendJson(res, 200, {success:true});
       }
-      if (url.pathname === "/api/alpha-sharing/grant") {
+      if (url.pathname === "/api/alpha-sharing/grant" || url.pathname === "/api/alpha-sharing/ungrant") {
         const session = typeof body.sessionId === "string" && uuid.test(body.sessionId) ? body.sessionId : null;
         const point = id(body.pointId);
         if (Boolean(session) === Boolean(point)) return sendJson(res, 400, {error:"invalid_record"});
+        if (url.pathname.endsWith("/ungrant")) {
+          const [removed] = await pool.query(`DELETE FROM sharing.grants g WHERE g.recipient_id=?
+            AND ((g.session_id=?::uuid AND EXISTS (SELECT FROM tactile.sessions s WHERE s.session_id=g.session_id AND s.user_id=?))
+              OR (g.point_id=?::bigint AND EXISTS (SELECT FROM roadinfo.road_info_point p WHERE p.id=g.point_id AND p.created_by=?)))`,
+            [peer,session,actor,point,actor]);
+          return sendJson(res, 200, {removed:removed.affectedRows > 0});
+        }
         const [rows] = await pool.query("SELECT sharing.grant_record(?,?,?::uuid,?::bigint) AS shared",[actor,peer,session,point]);
         return sendJson(res, 200, {shared: rows[0]?.shared === true});
       }
