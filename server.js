@@ -2,6 +2,12 @@ const { assertSecurityConfiguration } = require("./server/security/security_conf
 
 // 認証鍵が未設定・短すぎる状態では、APIを待ち受ける前に安全側へ停止する。
 assertSecurityConfiguration();
+if (process.env.STEPBY_ALPHA_AUTH === "true") {
+  if (!process.env.GOOGLE_CLIENT_ID || !process.env.STEPBY_ALPHA_GOOGLE_EMAIL ||
+      process.env.OSM_WRITES_ENABLED !== "false" || process.env.HTTP_HOST !== "127.0.0.1") {
+    throw new Error("alpha_requires_explicit_google_config_and_local_write_lock");
+  }
+}
 
 const http = require("http");
 const https = require("https");

@@ -20,6 +20,13 @@ function loadConfig() {
   if (!parsed || !parsed.db) {
     throw new Error("missing_db_config");
   }
+  if (process.env.STEPBY_ALPHA_AUTH === "true") {
+    const { host, port, database } = parsed.db;
+    if (!process.env.DB_CONFIG_PATH || host !== "/var/run/postgresql" ||
+        Number(port) !== 55432 || database !== "stepby_alpha") {
+      throw new Error("alpha_database_isolation_required");
+    }
+  }
   return parsed.db;
 }
 
