@@ -56,6 +56,18 @@ async function main() {
     const list = road+"?centerLat=0&centerLng=0&radiusKm=1";
     assert.ok(JSON.stringify((await call(b,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
     assert.ok(!JSON.stringify((await call(c,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
+    const routes = sharing+"routes";
+    const route = await call(a,routes,{action:"create",name:prefix,items:[{pointId}]});
+    assert.equal(route.status,200,JSON.stringify(route.body));
+    const routeId = route.body.id;
+    assert.equal((await call(a,routes,{action:"share",routeId,peerId:c})).body.shared,true);
+    const received = (await call(c,routes)).body.routes.find(r => r.id === routeId);
+    assert.deepEqual(received.items,[],"sharing a route must not disclose private points");
+    assert.equal((await call(c,routes,{action:"update",routeId,name:"Shared route"})).status,200);
+    assert.equal((await call(a,routes,{action:"unshare",routeId,peerId:c})).status,200);
+    assert.ok(!(await call(c,routes)).body.routes.some(r => r.id === routeId));
+    assert.equal((await call(a,routes,{action:"delete",routeId})).status,200);
+    assert.equal((await call(a,detail)).status,200);
   } finally {
     for (const actor of users) {
       await pool.query("DELETE FROM roadinfo.submission_keys WHERE user_id=?",[actor]);
