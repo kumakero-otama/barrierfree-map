@@ -32,6 +32,7 @@ RETURNS boolean LANGUAGE plpgsql AS $$
 DECLARE denied boolean;
 BEGIN
   IF sender=recipient OR num_nonnulls(session,point) <> 1 OR
+     NOT EXISTS (SELECT FROM login.users WHERE user_id=recipient AND is_active AND NOT COALESCE(is_guest,false)) OR
      (session IS NOT NULL AND NOT EXISTS (SELECT FROM tactile.sessions WHERE session_id=session AND user_id=sender AND is_active)) OR
      (point IS NOT NULL AND NOT EXISTS (SELECT FROM roadinfo.road_info_point WHERE id=point AND created_by=sender AND status <> 'deleted'))
   THEN RETURN false;

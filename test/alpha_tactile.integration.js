@@ -53,7 +53,9 @@ async function main() {
     assert.ok(!(await expect(c,paths,null,200)).paths.some(row => row.session_id === privateId));
     await expect(c,detail,null,404);
     await expect(a,"/api/session/memo",{sessionId:privateId,memo:"owner content"},200);
-    assert.equal((await expect(a,"/api/session/end",{sessionId:privateId,publicationLevel:0},200)).publicationLevel,0);
+    const saved = await expect(a,"/api/session/end",{sessionId:privateId,publicationLevel:0,sharePeerId:b},200);
+    assert.equal(saved.publicationLevel,0);
+    assert.equal(saved.shared,true);
     await expect(a,"/api/osm/split-plan",{recordId:privateId},409);
     assert.equal((await expect(a,"/api/alpha-sharing/grant",{sessionId:privateId,peerId:b},200)).shared,true);
     assert.equal((await expect(b,detail,null,200)).session.memo,"owner content");

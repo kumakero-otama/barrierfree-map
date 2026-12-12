@@ -30,7 +30,7 @@ async function main() {
       users.push(rows[0].user_id);
     }
     const [a,b,c] = users, road = "/api/road-info", sharing = "/api/alpha-sharing/";
-    const created = await call(a,road,{lat:0,lng:0,tagIds:[],images:[],detail:"alpha only",clientSubmissionId:prefix});
+    const created = await call(a,road,{lat:0,lng:0,tagIds:[],images:[],detail:"alpha only",clientSubmissionId:prefix,sharePeerId:b});
     if (created.body.pointId) points.push(created.body.pointId);
     assert.equal(created.status,201,JSON.stringify(created.body));
     const [pointId] = points;
@@ -38,8 +38,9 @@ async function main() {
     const defaults = await call(a,sharing+"defaults");
     assert.equal(defaults.body.location_level,0,"PRO defaults must be private");
     assert.equal((await call(a,detail)).body.point.publicationLevel,0,"saved record must be private");
-    assert.equal((await call(b,detail)).status,404);
-    assert.equal((await call(b,road,{pointId,detail:"no access"})).status,404);
+    assert.equal(created.body.shared,true);
+    assert.equal((await call(b,detail)).status,200);
+    assert.equal((await call(c,road,{pointId,detail:"no access"})).status,404);
     assert.equal((await call(a,sharing+"grant",{pointId,peerId:b})).body.shared,true);
     assert.equal((await call(b,detail)).status,200);
     assert.equal((await call(c,detail)).status,404);

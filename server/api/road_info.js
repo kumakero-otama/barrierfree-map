@@ -764,6 +764,13 @@ function createRoadInfoHandler({ sendJson }) {
           await refreshUserRoadPostCount(conn, pointOwnerUserId);
         }
 
+        let shared;
+        if (alpha && !hasExistingPointId && body.sharePeerId !== undefined) {
+          if (!/^[1-9]\d{0,17}$/.test(String(body.sharePeerId))) throw new Error("invalid_share_recipient");
+          const [grants] = await conn.query("SELECT sharing.grant_record(?,?,NULL::uuid,?::bigint) AS shared",
+            [userId, String(body.sharePeerId), pointId]);
+          shared = grants[0]?.shared === true;
+        }
         const responsePayload = {
           success: true,
           pointId,
@@ -771,6 +778,7 @@ function createRoadInfoHandler({ sendJson }) {
           tagsCount: resolvedTagIds.length,
           createdTags,
           mediaCount: images.length,
+          ...(shared === undefined ? {} : {shared}),
         };
         if (!hasExistingPointId) {
           await conn.query(
@@ -797,7 +805,7 @@ function createRoadInfoHandler({ sendJson }) {
           sendJson(res, 403, { error: "point_state_forbidden" });
           return;
         }
-        if (["invalid_image_data", "invalid_image_type", "image_too_large", "invalid_publication_level", "private_media_not_available"].includes(err.message)) {
+        if (["invalid_image_data", "invalid_image_type", "image_too_large", "invalid_publication_level", "private_media_not_available", "invalid_share_recipient"].includes(err.message)) {
           sendJson(res, 400, { error: err.message });
           return;
         }

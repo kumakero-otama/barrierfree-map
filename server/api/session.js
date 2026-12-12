@@ -187,16 +187,36 @@ function createSessionHandler({ sendJson, deletedSessionKeys, canceledSessionIds
       }
 
       if (alpha) {
-        const [rows] = await pool.query(
-          "SELECT sharing.finish_tactile_session(?::uuid,?,?::timestamptz,?::smallint) AS result",
-          [sessionId, userId, endedAt, data.publicationLevel ?? null]
-        );
-        const result = rows[0]?.result;
+        const peer = data.sharePeerId === undefined ? null : String(data.sharePeerId);
+        if (peer !== null && !/^[1-9]\d{0,17}$/.test(peer)) {
+          return sendJson(res, 400, {error:"invalid_share_recipient"});
+        }
+        const conn = await pool.getConnection();
+        let result, shared;
+        try {
+          await conn.beginTransaction();
+          await conn.query("SELECT 1 FROM login.users WHERE user_id=? FOR UPDATE",[userId]);
+          const [initial] = await conn.query("SELECT ended_at FROM tactile.sessions WHERE session_id=? AND user_id=? FOR UPDATE",[sessionId,userId]);
+          const [rows] = await conn.query(
+            "SELECT sharing.finish_tactile_session(?::uuid,?,?::timestamptz,?::smallint) AS result",
+            [sessionId, userId, endedAt, data.publicationLevel ?? null]
+          );
+          result = rows[0]?.result;
+          if (peer && initial[0] && !initial[0].ended_at && (result === 0 || result === 2)) {
+            const [grants] = await conn.query("SELECT sharing.grant_record(?,?,?::uuid,NULL::bigint) AS shared",[userId,peer,sessionId]);
+            shared = grants[0]?.shared === true;
+          }
+          await conn.commit();
+        } catch (error) {
+          await conn.rollback();
+          throw error;
+        } finally { conn.release(); }
         if (result === -1) return sendJson(res, 404, { error: "session_not_found_or_forbidden" });
         if (result === -2) return sendJson(res, 403, { error: "publication_level_not_allowed" });
         if (result === -3) return sendJson(res, 409, { error: "session_path_or_tags_required" });
         if (result !== 0 && result !== 2) throw new Error("unexpected_publication_result");
-        return sendJson(res, 200, { success: true, sessionId, updated: 1, publicationLevel: result });
+        return sendJson(res, 200, { success: true, sessionId, updated: 1, publicationLevel: result,
+          ...(shared === undefined ? {} : {shared}) });
       }
 
       const [result] = await pool.query(
