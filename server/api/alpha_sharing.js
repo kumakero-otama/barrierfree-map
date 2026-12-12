@@ -14,7 +14,7 @@ async function readBody(req) {
 }
 const id = value => /^[1-9]\d{0,17}$/.test(String(value)) ? String(value) : null;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-module.exports = function createAlphaSharing({sendJson, pool = createDbPool()}) {
+module.exports = function createAlphaSharing({sendJson, pool = createDbPool().pool}) {
   return async function handleAlphaSharing(req, res, url) {
     const actor = id(req.authUserId);
     if (!actor) return sendJson(res, 401, {error:"unauthorized"});
