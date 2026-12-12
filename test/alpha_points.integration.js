@@ -1,0 +1,64 @@
+"use strict";
+const assert = require("node:assert/strict");
+const {randomUUID} = require("node:crypto");
+const {createDbPool} = require("../server/db");
+const {createAccessToken} = require("../server/auth_token");
+
+async function main() {
+  if (process.env.STEPBY_ALPHA_AUTH !== "true") throw Error("alpha only");
+  const base = new URL(process.env.TEST_API_URL);
+  if (base.hostname !== "127.0.0.1" || base.port !== "55531") throw Error("alpha loopback only");
+  const {pool} = createDbPool();
+  const [db] = await pool.query("SELECT current_database() db, current_setting('port') port");
+  assert.deepEqual(db[0], {db:"stepby_alpha", port:"55432"});
+  const prefix = "alpha-fixture-" + randomUUID();
+  const users = [];
+  const points = [];
+  async function call(actor, path, body) {
+    const response = await fetch(new URL(path, base), {
+      method: body ? "POST" : "GET",
+      headers: {Authorization: "Bearer " + createAccessToken(actor, {expiresInSeconds:120}),
+        "Content-Type":"application/json"},
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(12000),
+    });
+    return {status: response.status, body: await response.json()};
+  }
+  try {
+    for (const suffix of ["a","b","c"]) {
+      const [rows] = await pool.query("INSERT INTO login.users(username,is_pro,is_guest) VALUES(?,true,false) RETURNING user_id",[prefix+suffix]);
+      users.push(rows[0].user_id);
+    }
+    const [a,b,c] = users, road = "/api/road-info", sharing = "/api/alpha-sharing/";
+    const created = await call(a,road,{lat:0,lng:0,tagIds:[],images:[],detail:"alpha only",clientSubmissionId:prefix});
+    if (created.body.pointId) points.push(created.body.pointId);
+    assert.equal(created.status,201,JSON.stringify(created.body));
+    const [pointId] = points;
+    const detail = road+"?pointId="+pointId;
+    assert.equal((await call(a,detail)).body.point.publicationLevel,0);
+    assert.equal((await call(b,detail)).status,404);
+    assert.equal((await call(b,road,{pointId,detail:"no access"})).status,404);
+    assert.equal((await call(a,sharing+"grant",{pointId,peerId:b})).body.shared,true);
+    assert.equal((await call(b,detail)).status,200);
+    assert.equal((await call(c,detail)).status,404);
+    assert.equal((await call(b,road,{pointId,detail:"shared content"})).status,201);
+    assert.equal((await call(b,road,{pointId,publicationLevel:1})).status,403);
+    assert.equal((await call(a,road,{pointId,publicationLevel:1})).status,201);
+    assert.equal((await call(c,detail)).status,200);
+    assert.equal((await call(a,road,{pointId,publicationLevel:0})).status,201);
+    assert.equal((await call(c,detail)).status,404);
+    const list = road+"?centerLat=0&centerLng=0&radiusKm=1";
+    assert.ok(JSON.stringify((await call(b,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
+    assert.ok(!JSON.stringify((await call(c,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
+  } finally {
+    for (const actor of users) {
+      await pool.query("DELETE FROM roadinfo.submission_keys WHERE user_id=?",[actor]);
+      await pool.query("DELETE FROM roadinfo.road_info_point WHERE created_by=?",[actor]);
+      await pool.query("DELETE FROM login.users WHERE user_id=? AND strpos(username,?)=1",[actor,prefix]);
+    }
+    const [rows] = await pool.query("SELECT count(*)::int AS n FROM login.users WHERE strpos(username,?)=1",[prefix]);
+    assert.equal(rows[0].n,0);
+  }
+  console.log("alpha location ACL passed; fixtures removed");
+}
+main().then(() => process.exit(0), error => {console.error(error.message);process.exit(1);});

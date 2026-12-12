@@ -325,6 +325,7 @@ function buildRoadInfoPayloadLog(body) {
 }
 
 function createRoadInfoHandler({ sendJson }) {
+  const alpha = process.env.STEPBY_ALPHA_AUTH === "true";
   const dbResult = createDbPool();
   const pool = dbResult.pool;
   const dbError = dbResult.error;
@@ -352,11 +353,12 @@ function createRoadInfoHandler({ sendJson }) {
                   ST_Y(geom::geometry) AS lat,
                   ST_X(geom::geometry) AS lng,
                   status,
-                  created_at
+                  created_at${alpha ? ", publication_level, created_by" : ""}
            FROM roadinfo.road_info_point
            WHERE id = ? AND status <> 'deleted'
+           ${alpha ? "AND (COALESCE(publication_level,1)=1 OR created_by=? OR EXISTS (SELECT FROM sharing.grants g WHERE g.point_id=road_info_point.id AND g.recipient_id=?))" : ""}
            LIMIT 1`,
-          [pointId]
+          alpha ? [pointId, req.authUserId, req.authUserId] : [pointId]
         )
           .then(async ([pointRows]) => {
             if (!Array.isArray(pointRows) || pointRows.length < 1) {
@@ -423,6 +425,10 @@ function createRoadInfoHandler({ sendJson }) {
                 lng: Number(point.lng),
                 status: point.status,
                 createdAt: point.created_at,
+                ...(alpha ? {
+                  publicationLevel: point.publication_level ?? 1,
+                  canManagePublication: String(point.created_by) === String(req.authUserId),
+                } : {}),
                 tags: tagRows.map((row) => ({
                   id: row.id,
                   code: row.code,
@@ -490,6 +496,10 @@ function createRoadInfoHandler({ sendJson }) {
         if (mineOnly) {
           query += " AND created_by = ?";
           params.push(currentUserId);
+        }
+        if (alpha) {
+          query += " AND (COALESCE(publication_level,1)=1 OR created_by=? OR EXISTS (SELECT FROM sharing.grants g WHERE g.point_id=road_info_point.id AND g.recipient_id=?))";
+          params.push(req.authUserId,req.authUserId);
         }
         query += " ORDER BY created_at DESC LIMIT 3000";
 
@@ -612,14 +622,16 @@ function createRoadInfoHandler({ sendJson }) {
         let pointId = null;
         let pointOwnerUserId = userId;
         let currentPointStatus = "active";
+        const changesPublication = alpha && hasExistingPointId && body.publicationLevel !== undefined;
         if (hasExistingPointId) {
           const [pointRows] = await conn.query(
-            `SELECT id, created_by, status
+            `SELECT id, created_by, status${alpha ? ", publication_level" : ""}
              FROM roadinfo.road_info_point
              WHERE id = ? AND status <> 'deleted'
+             ${alpha ? "AND (COALESCE(publication_level,1)=1 OR created_by=? OR EXISTS (SELECT FROM sharing.grants g WHERE g.point_id=road_info_point.id AND g.recipient_id=?))" : ""}
              LIMIT 1
              FOR UPDATE`,
-            [pointIdFromBody]
+            alpha ? [pointIdFromBody, userId, userId] : [pointIdFromBody]
           );
           if (!Array.isArray(pointRows) || pointRows.length < 1) {
             throw new Error("point_not_found");
@@ -627,11 +639,33 @@ function createRoadInfoHandler({ sendJson }) {
           pointId = pointIdFromBody;
           pointOwnerUserId = Number(pointRows[0].created_by) || null;
           currentPointStatus = String(pointRows[0].status || "active");
+          if (alpha && pointRows[0].publication_level === 0 && images.length) {
+            throw new Error("private_media_not_available");
+          }
+          if (changesPublication) {
+            if (pointOwnerUserId !== userId) throw new Error("point_state_forbidden");
+            if (![0, 1].includes(body.publicationLevel)) throw new Error("invalid_publication_level");
+            if (body.publicationLevel === 0) {
+              const [media] = await conn.query(`SELECT 1 FROM roadinfo.road_info_note n
+                JOIN roadinfo.road_info_media m ON m.note_id=n.id WHERE n.point_id=? LIMIT 1`, [pointId]);
+              if (media.length || images.length) throw new Error("private_media_not_available");
+            }
+            await conn.query("UPDATE roadinfo.road_info_point SET publication_level=? WHERE id=? AND created_by=?",
+              [body.publicationLevel, pointId, userId]);
+          }
         } else {
+          const level = alpha
+            ? (body.publicationLevel ?? (await conn.query("SELECT location_level FROM sharing.record_defaults(?)",[userId]))[0][0]?.location_level)
+            : null;
+          if (alpha && ![0,1].includes(level)) throw new Error("invalid_publication_level");
+          // 写真URLの権限制御が整うまでは、非公開情報に公開URLを作らない。
+          if (alpha && level === 0 && images.length) throw new Error("private_media_not_available");
           const [pointResult] = await conn.query(
+            alpha ? `INSERT INTO roadinfo.road_info_point (geom,status,created_by,publication_level)
+             VALUES (ST_SetSRID(ST_MakePoint(?, ?),4326)::geography,'active',?,?)` :
             `INSERT INTO roadinfo.road_info_point (geom, status, created_by)
              VALUES (ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, 'active', ?)`,
-            [lng, lat, userId]
+            alpha ? [lng,lat,userId,level] : [lng, lat, userId]
           );
           pointId = pointResult.insertId;
           if (!pointId) {
@@ -763,7 +797,7 @@ function createRoadInfoHandler({ sendJson }) {
           sendJson(res, 403, { error: "point_state_forbidden" });
           return;
         }
-        if (["invalid_image_data", "invalid_image_type", "image_too_large"].includes(err.message)) {
+        if (["invalid_image_data", "invalid_image_type", "image_too_large", "invalid_publication_level", "private_media_not_available"].includes(err.message)) {
           sendJson(res, 400, { error: err.message });
           return;
         }
