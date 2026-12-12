@@ -12,7 +12,7 @@ async function main() {
   const {pool} = createDbPool();
   const [db] = await pool.query("SELECT current_database() db, current_setting('port') port");
   assert.deepEqual(db[0], {db:"stepby_alpha", port:"55432"});
-  const prefix = "alpha-tactile-test-" + randomUUID().replaceAll("-", "");
+  const prefix = "alpha-tactile-" + randomUUID().replaceAll("-", "");
   const users = [];
   const sessions = [];
   async function call(actor, path, body) {

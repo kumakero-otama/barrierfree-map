@@ -497,6 +497,20 @@ function createOsmChangesHandler({ sendJson, serviceClientFactory = createServic
     }
     try {
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      // αでは公開資格だけ検証し、OSM公開・通知・本番用の監査初期化には進まない。
+      if (alpha) {
+        if (req.method === "GET" && url.pathname === "/api/osm/status") {
+          return sendJson(res, 200, {success:true, environment:"alpha", osmWritesEnabled:false, proposalApiEnabled:false});
+        }
+        if (req.method === "POST" && url.pathname === "/api/osm/split-plan") {
+          const body = await readJson(req);
+          const recordId = await requireOwnedRecord(body?.recordId, req.authUserId);
+          const publication = await getRecordPublication(pool, recordId, req.authUserId);
+          if (!publication.osmEligible) return sendJson(res, 409, {error:"record_is_stepby_only", osmSent:false});
+          return sendJson(res, 423, {error:"alpha_osm_write_disabled", osmSent:false});
+        }
+        return sendJson(res, 423, {error:"alpha_osm_write_disabled", osmSent:false});
+      }
       // HTTP body may start streaming immediately, so capture it before awaiting DB initialization.
       const isExecutionRequest = req.method === "POST" && (/\/api\/osm\/plans\/[^/]+\/(execute|execute-revert)$/.test(url.pathname) || /\/api\/osm\/records\/[^/]+\/(publish|revert)$/.test(url.pathname) || /\/api\/osm\/reviews\/[^/]+\/(approve|reject|reopen|refit)$/.test(url.pathname));
       const isReviewNoteRequest = req.method === "POST" && /\/api\/osm\/reviews\/[^/]+\/(memo|hold)$/.test(url.pathname);
