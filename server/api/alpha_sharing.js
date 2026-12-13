@@ -49,6 +49,28 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
         } finally { conn.release(); }
       }
       const body = req.method === "POST" ? await readBody(req) : null;
+      if (url.pathname === "/api/alpha-sharing/notices") {
+        if (req.method === "GET") {
+          const [notices]=await pool.query(`SELECT g.notice_id AS id, u.username AS sender,
+            CASE WHEN g.point_id IS NULL THEN 'path' ELSE 'place' END AS kind
+            FROM sharing.grants g
+            LEFT JOIN roadinfo.road_info_point p ON p.id=g.point_id AND p.status <> 'deleted'
+            LEFT JOIN tactile.sessions s ON s.session_id=g.session_id AND s.is_active AND s.ended_at IS NOT NULL
+            JOIN login.users u ON u.user_id=COALESCE(p.created_by,s.user_id) AND u.is_active
+            WHERE g.recipient_id=? AND g.notice_pending
+            ORDER BY g.notice_created_at,g.notice_id LIMIT 10`,[actor]);
+          return sendJson(res,200,{notices});
+        }
+        if (req.method === "POST") {
+          const ids=body?.ids;
+          if (!Array.isArray(ids) || !ids.length || ids.length>10 || !ids.every(value=>typeof value==="string"&&uuid.test(value))) {
+            return sendJson(res,400,{error:"invalid_notice_ids"});
+          }
+          await pool.query("UPDATE sharing.grants SET notice_pending=false WHERE recipient_id=? AND notice_id=ANY(?::uuid[])",[actor,ids]);
+          return sendJson(res,200,{success:true});
+        }
+        return sendJson(res,405,{error:"method_not_allowed"});
+      }
       if (url.pathname === "/api/alpha-sharing/session-publication" && req.method === "POST") {
         const session = body?.sessionId;
         const level = body?.publicationLevel;

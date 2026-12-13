@@ -58,6 +58,15 @@ async function main() {
     assert.equal(defaults.body.location_level,0,"PRO defaults must be private");
     assert.equal((await call(a,detail)).body.point.publicationLevel,0,"saved record must be private");
     assert.equal(created.body.shared,true);
+    const notices=sharing+"notices";
+    const first=(await call(b,notices)).body.notices;
+    assert.equal(first.length,1);
+    assert.equal(first[0].kind,"place");
+    assert.equal(first[0].sender,prefix+"a");
+    assert.equal((await call(a,notices,{ids:[first[0].id]})).status,200);
+    assert.equal((await call(b,notices)).body.notices.length,1,"other users cannot acknowledge the notice");
+    assert.equal((await call(b,notices,{ids:[first[0].id]})).status,200);
+    assert.deepEqual((await call(b,notices)).body.notices,[]);
     assert.equal((await call(b,detail)).body.point.sharedFromUsername,prefix+"a");
     assert.equal((await call(a,detail)).body.point.sharedFromUsername,null);
     assert.equal((await call(b,detail)).status,200);
