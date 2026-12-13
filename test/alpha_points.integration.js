@@ -30,6 +30,11 @@ async function main() {
       users.push(rows[0].user_id);
     }
     const [a,b,c] = users, road = "/api/road-info", sharing = "/api/alpha-sharing/";
+    await pool.query("UPDATE login.users SET is_pro=false WHERE user_id=?",[c]);
+    assert.equal((await call(c,sharing+"users")).status,403);
+    assert.equal((await call(c,sharing+"contact",{kind:"bookmarked",peerId:a,enabled:true})).status,403);
+    await pool.query("UPDATE login.users SET is_pro=true WHERE user_id=?",[c]);
+    assert.equal((await call(c,sharing+"users")).status,200);
     const created = await call(a,road,{lat:0,lng:0,tagIds:[],images:[],detail:"alpha only",clientSubmissionId:prefix,sharePeerId:b});
     if (created.body.pointId) points.push(created.body.pointId);
     assert.equal(created.status,201,JSON.stringify(created.body));

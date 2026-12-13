@@ -48,6 +48,10 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
           throw error;
         } finally { conn.release(); }
       }
+      if (["/api/alpha-sharing/users", "/api/alpha-sharing/contact"].includes(url.pathname)) {
+        const [pro] = await pool.query("SELECT 1 FROM login.users WHERE user_id=? AND is_active AND is_pro",[actor]);
+        if (!pro.length) return sendJson(res, 403, {error:"pro_mode_required"});
+      }
       if (req.method === "GET" && url.pathname === "/api/alpha-sharing/users") {
         const query = (url.searchParams.get("q") || "").trim().slice(0, 50);
         const [users] = await pool.query(`SELECT u.user_id::text AS id,u.username,
