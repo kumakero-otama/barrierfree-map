@@ -109,12 +109,14 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
       }
       if (req.method === "GET" && url.pathname === "/api/alpha-sharing/users") {
         const query = (url.searchParams.get("q") || "").trim().slice(0, 50);
+        const proPicker = url.searchParams.get("mode") === "pro";
         const [users] = await pool.query(`SELECT u.user_id::text AS id,u.username,
           COALESCE(c.bookmarked,false) bookmarked,COALESCE(c.blocked,false) blocked
           FROM login.users u LEFT JOIN sharing.contacts c ON c.owner_id=? AND c.peer_id=u.user_id
           WHERE u.user_id<>? AND u.is_active AND NOT COALESCE(u.is_guest,false)
-          AND CASE WHEN ?='' THEN c.bookmarked OR c.blocked ELSE strpos(lower(u.username),lower(?))>0 END
-          ORDER BY COALESCE(c.bookmarked,false) DESC,u.username,u.user_id LIMIT 30`, [actor,actor,query,query]);
+          AND (?::boolean=false OR (u.is_pro AND NOT COALESCE(c.blocked,false)))
+          AND CASE WHEN ?='' THEN ?::boolean OR c.bookmarked OR c.blocked ELSE strpos(lower(u.username),lower(?))>0 END
+          ORDER BY COALESCE(c.bookmarked,false) DESC,u.username,u.user_id LIMIT 30`, [actor,actor,proPicker,query,proPicker,query]);
         return sendJson(res, 200, {users});
       }
       if (req.method === "GET" && url.pathname === "/api/alpha-sharing/point-recipients") {

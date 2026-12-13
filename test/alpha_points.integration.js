@@ -31,6 +31,9 @@ async function main() {
     }
     const [a,b,c] = users, road = "/api/road-info", sharing = "/api/alpha-sharing/";
     await pool.query("UPDATE login.users SET is_pro=false WHERE user_id=?",[c]);
+    const proCandidates=await call(a,sharing+"users?mode=pro&q=");
+    assert.ok(proCandidates.body.users.some(u=>u.id===String(b)));
+    assert.ok(!proCandidates.body.users.some(u=>u.id===String(c)));
     assert.equal((await call(c,sharing+"users")).status,403);
     assert.equal((await call(c,sharing+"defaults",{tactileLevel:2,locationLevel:0})).status,403);
     assert.equal((await call(c,road,{lat:0,lng:0,clientSubmissionId:prefix+"-denied",publicationLevel:0})).status,403);
@@ -46,7 +49,7 @@ async function main() {
     assert.deepEqual((await call(a,recipients)).body.users.map(u=>u.id),[String(b)]);
     assert.equal((await call(b,recipients)).status,404);
     assert.equal((await call(a,sharing+"contact",{kind:"bookmarked",peerId:c,enabled:true})).status,200);
-    const results = await call(a,sharing+"users?q="+prefix);
+    const results = await call(a,sharing+"users?mode=pro&q="+prefix);
     assert.deepEqual(results.body.users.map(u=>u.id),[String(c),String(b)]);
     await pool.query("INSERT INTO roadinfo.road_info_note(point_id,body,created_by,is_deleted) VALUES(?,' ',?,false) RETURNING id",[pointId,a]);
     assert.equal((await call(a,detail)).body.point.posts.length,1,"hide legacy blank posts");
