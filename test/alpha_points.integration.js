@@ -42,6 +42,12 @@ async function main() {
     assert.equal(created.status,201,JSON.stringify(created.body));
     const [pointId] = points;
     const detail = road+"?pointId="+pointId;
+    const recipients = sharing+"point-recipients?pointId="+pointId;
+    assert.deepEqual((await call(a,recipients)).body.users.map(u=>u.id),[String(b)]);
+    assert.equal((await call(b,recipients)).status,404);
+    assert.equal((await call(a,sharing+"contact",{kind:"bookmarked",peerId:c,enabled:true})).status,200);
+    const results = await call(a,sharing+"users?q="+prefix);
+    assert.deepEqual(results.body.users.map(u=>u.id),[String(c),String(b)]);
     await pool.query("INSERT INTO roadinfo.road_info_note(point_id,body,created_by,is_deleted) VALUES(?,' ',?,false) RETURNING id",[pointId,a]);
     assert.equal((await call(a,detail)).body.point.posts.length,1,"hide legacy blank posts");
     const metadataChange = await call(a,road,{pointId,publicationLevel:0});
@@ -90,6 +96,7 @@ async function main() {
     assert.equal((await call(a,detail)).status,200);
     assert.equal((await call(b,sharing+"ungrant",{pointId,peerId:c})).body.removed,false);
     assert.equal((await call(a,sharing+"ungrant",{pointId,peerId:b})).body.removed,true);
+    assert.deepEqual((await call(a,recipients)).body.users,[]);
     assert.equal((await call(b,detail)).status,404);
   } finally {
     for (const actor of users) {

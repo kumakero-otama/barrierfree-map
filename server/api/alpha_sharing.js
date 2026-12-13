@@ -60,8 +60,22 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
           FROM login.users u LEFT JOIN sharing.contacts c ON c.owner_id=? AND c.peer_id=u.user_id
           WHERE u.user_id<>? AND u.is_active AND NOT COALESCE(u.is_guest,false)
           AND CASE WHEN ?='' THEN c.bookmarked OR c.blocked ELSE strpos(lower(u.username),lower(?))>0 END
-          ORDER BY u.username,u.user_id LIMIT 30`, [actor,actor,query,query]);
+          ORDER BY COALESCE(c.bookmarked,false) DESC,u.username,u.user_id LIMIT 30`, [actor,actor,query,query]);
         return sendJson(res, 200, {users});
+      }
+      if (req.method === "GET" && url.pathname === "/api/alpha-sharing/point-recipients") {
+        const point = id(url.searchParams.get("pointId"));
+        if (!point) return sendJson(res,400,{error:"invalid_record"});
+        const [rows] = await pool.query(`SELECT COALESCE(
+          jsonb_agg(jsonb_build_object('id',u.user_id::text,'username',u.username) ORDER BY u.username,u.user_id)
+            FILTER (WHERE u.user_id IS NOT NULL),'[]'::jsonb) AS users
+          FROM roadinfo.road_info_point p JOIN login.users owner ON owner.user_id=p.created_by
+          LEFT JOIN sharing.grants g ON g.point_id=p.id
+          LEFT JOIN login.users u ON u.user_id=g.recipient_id
+          WHERE p.id=? AND p.created_by=? AND p.status <> 'deleted' AND owner.is_active AND owner.is_pro
+          GROUP BY p.id`,[point,actor]);
+        if (!rows.length) return sendJson(res,404,{error:"record_not_found"});
+        return sendJson(res,200,{users:rows[0].users});
       }
       if (req.method !== "POST") return sendJson(res, 404, {error:"not_found"});
       const peer = id(body?.peerId);
