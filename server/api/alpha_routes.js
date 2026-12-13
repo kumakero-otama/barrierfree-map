@@ -49,14 +49,34 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
     try {
       if (req.method === "GET") {
         const [routes] = await pool.query(`SELECT r.id::text id,r.name,r.owner_id::text "ownerId",
-          (r.owner_id=?) "canManage",COALESCE(items.payload,'[]'::jsonb) items
-          FROM sharing.routes r LEFT JOIN LATERAL (
-            SELECT jsonb_agg(CASE WHEN i.session_id IS NOT NULL THEN jsonb_build_object('sessionId',i.session_id)
-              ELSE jsonb_build_object('pointId',i.point_id::text) END ORDER BY i.ordinal) payload
-            FROM sharing.route_items i WHERE i.route_id=r.id AND sharing.route_item_visible(?,i.session_id,i.point_id)
-          ) items ON true WHERE r.owner_id=? OR EXISTS (
-            SELECT FROM sharing.route_grants g WHERE g.route_id=r.id AND g.recipient_id=?)
-          ORDER BY r.id DESC`,[actor,actor,actor,actor]);
+          u.username "ownerName",u.icon_url "ownerIcon",r.created_at "createdAt",
+          (r.owner_id=viewer.id) "canManage",COALESCE(items.payload,'[]'::jsonb) items,
+          COALESCE(items.hidden,false) "hasHiddenItems",
+          CASE WHEN r.owner_id=viewer.id THEN COALESCE((
+            SELECT jsonb_agg(jsonb_build_object('id',recipient.user_id::text,'username',recipient.username)
+              ORDER BY recipient.username,recipient.user_id)
+            FROM sharing.route_grants g JOIN login.users recipient ON recipient.user_id=g.recipient_id
+            WHERE g.route_id=r.id
+          ),'[]'::jsonb) ELSE '[]'::jsonb END recipients
+          FROM sharing.routes r JOIN login.users u ON u.user_id=r.owner_id
+          CROSS JOIN (SELECT ?::bigint AS id) viewer
+          LEFT JOIN LATERAL (
+            SELECT jsonb_agg(
+              CASE WHEN i.session_id IS NOT NULL THEN jsonb_build_object('sessionId',i.session_id,
+                'geometry',ST_AsGeoJSON(ST_Simplify(sp.geom::geometry,0.000002,true),6)::jsonb,
+                'createdAt',sp.created_at,'mine',s.user_id=viewer.id)
+              ELSE jsonb_build_object('pointId',i.point_id::text,'geometry',ST_AsGeoJSON(p.geom::geometry,6)::jsonb,
+                'createdAt',p.created_at,'mine',p.created_by=viewer.id) END ORDER BY i.ordinal
+            ) FILTER (WHERE acl.visible) payload, bool_or(NOT acl.visible) hidden
+            FROM sharing.route_items i
+            CROSS JOIN LATERAL (SELECT sharing.route_item_visible(viewer.id,i.session_id,i.point_id) IS TRUE visible) acl
+            LEFT JOIN tactile.sessions s ON acl.visible AND s.session_id=i.session_id
+            LEFT JOIN tactile.session_paths sp ON acl.visible AND sp.session_id=i.session_id
+            LEFT JOIN roadinfo.road_info_point p ON acl.visible AND p.id=i.point_id
+            WHERE i.route_id=r.id
+          ) items ON true WHERE r.owner_id=viewer.id OR EXISTS (
+            SELECT FROM sharing.route_grants g WHERE g.route_id=r.id AND g.recipient_id=viewer.id)
+          ORDER BY r.created_at DESC NULLS LAST,r.id DESC`,[actor]);
         return sendJson(res,200,{routes});
       }
       if (req.method !== "POST") return sendJson(res,405,{error:"method_not_allowed"});
@@ -75,7 +95,9 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
         action === "update" && "items" in body ? normalizeItems(body.items) : null;
       if (action === "create" && !items.length) throw new Error("invalid_route");
       if (!["create","update"].includes(action) && "recipientIds" in body) throw new Error("invalid_route");
-      const recipients = normalizeRecipients(body.recipientIds,actor);
+      const replaceRecipients = "replaceRecipientIds" in body;
+      if (replaceRecipients && (action !== "update" || "recipientIds" in body)) throw new Error("invalid_route");
+      const recipients = normalizeRecipients(replaceRecipients ? body.replaceRecipientIds : body.recipientIds,actor);
 
       const conn = await pool.getConnection();
       try {
@@ -94,7 +116,7 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
               WHERE g.recipient_id=? AND g.route_id=r.id))) FOR UPDATE`,[rid,actor,action,actor]);
           if (!rows.length) throw new Error("route_not_found");
           owner = rows[0].owner_id;
-          if (recipients.length && String(owner) !== actor) throw new Error("route_not_found");
+          if ((replaceRecipients || recipients.length) && String(owner) !== actor) throw new Error("route_not_found");
         }
         let shared = false;
         if (action === "delete") await conn.query("DELETE FROM sharing.routes WHERE id=?",[routeId]);
@@ -105,8 +127,8 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
         if (action === "unshare") await conn.query("DELETE FROM sharing.route_grants WHERE route_id=? AND recipient_id=?",[routeId,peer]);
         if (action === "update" && name) await conn.query("UPDATE sharing.routes SET name=? WHERE id=?",[name,routeId]);
         if (items) {
-          // 見えない元記録を持つ共有先が並べ替えで意図せず削除することを防止。
-          if (owner !== actor) {
+          // 見えない元記録を持つユーザーが並べ替えで意図せず削除することを防止。
+          if (action === "update") {
             const [hidden] = await conn.query(`SELECT 1 FROM sharing.route_items WHERE route_id=?
               AND NOT sharing.route_item_visible(?,session_id,point_id) LIMIT 1`,[routeId,actor]);
             if (hidden.length) throw new Error("route_has_hidden_items");
@@ -121,8 +143,17 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
               VALUES(?,?,?,?) RETURNING route_id`,[routeId,index+1,sid,pid]);
           }
         }
-        // 共有に失敗した場合、経路と元記録との関連付けもまとめて取り消す。
+        // ブロック前の共有は残し、今回新たに選んだ相手だけを再審査する。
+        let existingRecipients = new Set();
+        if (replaceRecipients) {
+          const [grants] = await conn.query("SELECT recipient_id::text AS id FROM sharing.route_grants WHERE route_id=?",[routeId]);
+          existingRecipients = new Set(grants.map(row=>row.id));
+          await conn.query("DELETE FROM sharing.route_grants WHERE route_id=? AND NOT (recipient_id=ANY(?::bigint[]))",
+            [routeId,recipients]);
+        }
+        // 共有に失敗した場合、経路・項目・既存権限の変更もまとめて取り消す。
         for (const recipient of recipients) {
+          if (existingRecipients.has(recipient)) continue;
           const [rows] = await conn.query("SELECT sharing.grant_route(?,?,?) AS shared",[actor,recipient,routeId]);
           if (rows[0]?.shared !== true) throw new Error("route_recipient_unavailable");
         }
