@@ -109,6 +109,9 @@ function createRecordsHandler({ sendJson }) {
       if (visibility === "public") {
         whereClauses.push(`((s.publication_level=2 AND s.ended_at IS NOT NULL) OR
           (s.publication_level IS NULL AND (${legacyPublic})))`);
+      } else if (visibility === "with-private") {
+        // 通常の閲覧権限を維持しつつ、確定前の記録を表示対象に含めない。
+        whereClauses.push(`(s.ended_at IS NOT NULL OR (s.publication_level IS NULL AND (${legacyPublic})))`);
       } else if (visibility === "my-private") {
         whereClauses.push(`s.user_id=? AND s.ended_at IS NOT NULL AND
           (s.publication_level=0 OR (s.publication_level IS NULL AND NOT (${legacyPublic})))`);

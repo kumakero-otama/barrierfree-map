@@ -66,6 +66,8 @@ async function main() {
     assert.equal(await includesPoint(a,"public"),false);
     assert.equal(await includesPoint(a,"my-private"),true);
     assert.equal(await includesPoint(b,"my-private"),false);
+    assert.equal(await includesPoint(b,"with-private"),true);
+    assert.equal(await includesPoint(c,"with-private"),false);
     assert.ok(JSON.stringify((await call(b,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
     assert.ok(!JSON.stringify((await call(c,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
     const routes = sharing+"routes";

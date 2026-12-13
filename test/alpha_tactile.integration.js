@@ -80,6 +80,10 @@ async function main() {
     assert.equal(await has(b,"my-private",privateId),false);
     assert.equal(await has(b,"my-private",publicId),false);
     assert.equal(await has(c,"public",publicId),true);
+    assert.equal(await has(a,"with-private",privateId),true);
+    assert.equal(await has(b,"with-private",privateId),true);
+    assert.equal(await has(b,"with-private",publicId),true);
+    assert.equal(await has(c,"with-private",privateId),false);
     const overlapId = await makeProvisional(b,.2,.7);
     await expect(b,"/api/session/end",{sessionId:overlapId},200);
     const overlay = (await expect(c,paths,null,200)).publicOverlay;
