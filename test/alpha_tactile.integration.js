@@ -63,6 +63,15 @@ async function main() {
     await expect(a,"/api/osm/split-plan",{recordId:privateId},409);
     assert.equal((await expect(a,"/api/alpha-sharing/grant",{sessionId:privateId,peerId:b},200)).shared,true);
     assert.equal((await expect(b,detail,null,200)).session.memo,"owner content");
+    const recipients = "/api/alpha-sharing/session-recipients?sessionId="+privateId;
+    assert.deepEqual((await expect(a,recipients,null,200)).users.map(u=>u.id),[String(b)]);
+    await expect(b,recipients,null,404);
+    const pub="/api/alpha-sharing/session-publication";
+    await expect(b,pub,{sessionId:privateId,publicationLevel:2},403);
+    await expect(a,pub,{sessionId:privateId,publicationLevel:2},200);
+    assert.equal((await expect(c,detail,null,200)).session.isPublic,true);
+    await expect(a,pub,{sessionId:privateId,publicationLevel:0},200);
+    await expect(c,detail,null,404);
     await expect(b,"/api/session/memo",{sessionId:privateId,memo:"shared content"},200);
     await expect(c,"/api/session/memo",{sessionId:privateId,memo:"outsider content"},404);
     assert.equal((await expect(a,detail,null,200)).session.memo,"shared content");

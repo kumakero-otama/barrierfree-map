@@ -735,8 +735,9 @@ function createGoogleAuthHandler({ sendJson, GOOGLE_CLIENT_ID }) {
       throw new Error("invalid_token_payload");
     }
     if (process.env.STEPBY_ALPHA_AUTH === "true") {
-      const allowed = String(process.env.STEPBY_ALPHA_GOOGLE_EMAIL || "").trim().toLowerCase();
-      if (!allowed || payload.email_verified !== true || String(payload.email || "").toLowerCase() !== allowed) {
+      const allowed = new Set([process.env.STEPBY_ALPHA_GOOGLE_EMAIL,process.env.STEPBY_ALPHA_GOOGLE_EXTRA_EMAILS]
+        .flatMap(value => String(value || "").split(",")).map(email => email.trim().toLowerCase()).filter(Boolean));
+      if (payload.email_verified !== true || !allowed.has(String(payload.email || "").trim().toLowerCase())) {
         throw new Error("alpha_google_account_not_allowed");
       }
     }

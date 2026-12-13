@@ -49,6 +49,38 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
         } finally { conn.release(); }
       }
       const body = req.method === "POST" ? await readBody(req) : null;
+      if (url.pathname === "/api/alpha-sharing/session-publication" && req.method === "POST") {
+        const session = body?.sessionId;
+        const level = body?.publicationLevel;
+        if (typeof session !== "string" || !uuid.test(session) || ![0,2].includes(level)) {
+          return sendJson(res,400,{error:"invalid_record"});
+        }
+        const [rows] = await pool.query(`WITH changed AS (
+          UPDATE tactile.sessions s SET publication_level=?
+          FROM login.users u WHERE s.session_id=?::uuid AND s.user_id=? AND u.user_id=s.user_id
+            AND u.is_active AND u.is_pro AND s.is_active AND s.ended_at IS NOT NULL
+            AND EXISTS(SELECT FROM tactile.session_tags st JOIN tactile.tags t ON t.id=st.tag_id
+              WHERE st.session_id=s.session_id AND t.osm_exportable)
+            AND NOT EXISTS(SELECT FROM osmchange.record_links l WHERE l.record_id=s.session_id
+              AND l.osm_status IN ('merged','revert_draft'))
+          RETURNING s.publication_level)
+          SELECT publication_level FROM changed`,[level,session,actor]);
+        if (!rows.length) return sendJson(res,403,{error:"publication_change_not_allowed"});
+        return sendJson(res,200,{publicationLevel:rows[0].publication_level});
+      }
+      if (url.pathname === "/api/alpha-sharing/session-recipients" && req.method === "GET") {
+        const session = url.searchParams.get("sessionId");
+        if (!uuid.test(session || "")) return sendJson(res,400,{error:"invalid_record"});
+        const [rows] = await pool.query(`SELECT COALESCE(
+          jsonb_agg(jsonb_build_object('id',u.user_id::text,'username',u.username) ORDER BY u.username,u.user_id)
+            FILTER (WHERE u.user_id IS NOT NULL),'[]'::jsonb) AS users
+          FROM tactile.sessions s JOIN login.users owner ON owner.user_id=s.user_id
+          LEFT JOIN sharing.grants g ON g.session_id=s.session_id
+          LEFT JOIN login.users u ON u.user_id=g.recipient_id
+          WHERE s.session_id=?::uuid AND s.user_id=? AND s.is_active AND s.ended_at IS NOT NULL
+            AND owner.is_active AND owner.is_pro GROUP BY s.session_id`,[session,actor]);
+        return rows.length ? sendJson(res,200,{users:rows[0].users}) : sendJson(res,404,{error:"record_not_found"});
+      }
       if (["/api/alpha-sharing/users", "/api/alpha-sharing/contact"].includes(url.pathname)) {
         const [pro] = await pool.query("SELECT 1 FROM login.users WHERE user_id=? AND is_active AND is_pro",[actor]);
         if (!pro.length) return sendJson(res, 403, {error:"pro_mode_required"});

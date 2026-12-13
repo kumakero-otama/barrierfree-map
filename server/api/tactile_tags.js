@@ -536,6 +536,8 @@ function createTactileTagsHandler({ sendJson }) {
       }
       if (alpha) {
         payload.publicationLevel = first.publication_level;
+        payload.isPublic = Boolean(publiclyVisible);
+        payload.canSetPublication = Boolean(first.has_public_tags && first.ended_at);
         payload.canEditContent = String(first.user_id) === String(req.authUserId) || Boolean(first.shared_session_id);
       }
       sendJson(res, 200, {
