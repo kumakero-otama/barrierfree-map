@@ -463,14 +463,15 @@ function createRoadInfoHandler({ sendJson }) {
       const centerLng = Number(requestUrl.searchParams.get("centerLng"));
       const radiusKmRaw = Number(requestUrl.searchParams.get("radiusKm"));
       const radiusKm = Number.isFinite(radiusKmRaw) ? radiusKmRaw : 10;
-      const mineOnly = requestUrl.searchParams.get("mine") === "1";
+      const routeSources = alpha && requestUrl.searchParams.get("routeSources") === "1";
+      const mineOnly = routeSources || requestUrl.searchParams.get("mine") === "1";
       const visibility = alpha ? requestUrl.searchParams.get("visibility") : null;
 
       if (!Number.isFinite(centerLat) || !Number.isFinite(centerLng) || Math.abs(centerLat) > 90 || Math.abs(centerLng) > 180) {
         sendJson(res, 400, { error: "invalid_coordinates" });
         return;
       }
-      if (!Number.isFinite(radiusKm) || radiusKm <= 0) {
+      if (!routeSources && (!Number.isFinite(radiusKm) || radiusKm <= 0)) {
         sendJson(res, 400, { error: "invalid_radius" });
         return;
       }
@@ -486,20 +487,30 @@ function createRoadInfoHandler({ sendJson }) {
             return;
           }
         }
+        if (routeSources) {
+          const [pro] = await pool.query("SELECT 1 FROM login.users WHERE user_id=? AND is_active AND is_pro",[currentUserId]);
+          if (!pro.length) {
+            sendJson(res,403,{error:"pro_mode_required"});
+            return;
+          }
+        }
 
-        const params = [centerLng, centerLat, radiusMeters];
+        const params = routeSources ? [] : [centerLng, centerLat, radiusMeters];
         let query = `SELECT
                        id,
                        ST_Y(geom::geometry) AS lat,
                        ST_X(geom::geometry) AS lng,
                        created_by
+                       ${routeSources ? `, created_at, (SELECT array_agg(t.label_ja ORDER BY t.sort_order,t.id)
+                         FROM roadinfo.road_info_point_tag pt JOIN roadinfo.road_info_tag t ON t.id=pt.tag_id
+                         WHERE pt.point_id=road_info_point.id AND t.is_active) AS labels` : ""}
                      FROM roadinfo.road_info_point
                      WHERE status = 'active'
-                       AND ST_DWithin(
+                       ${routeSources ? "" : `AND ST_DWithin(
                          geom,
                          ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
                          ?
-                       )`;
+                       )`}`;
         if (mineOnly) {
           query += alpha ? " AND (created_by=? OR EXISTS (SELECT FROM sharing.grants mine WHERE mine.point_id=road_info_point.id AND mine.recipient_id=?))" : " AND created_by = ?";
           params.push(currentUserId);
@@ -531,6 +542,7 @@ function createRoadInfoHandler({ sendJson }) {
               lat: Number(row.lat),
               lng: Number(row.lng),
               createdBy: row.created_by == null ? null : Number(row.created_by),
+              ...(routeSources ? {createdAt:row.created_at,tags:row.labels || []} : {}),
             })),
           });
         })

@@ -30,6 +30,17 @@ function normalizeItems(items) {
   });
 }
 
+function normalizeRecipients(values, actor) {
+  if (values === undefined) return [];
+  if (!Array.isArray(values) || values.length > 30) throw new Error("invalid_route");
+  const ids = values.map(positiveId);
+  if (ids.some(id => !id || id === actor) || new Set(ids).size !== ids.length) {
+    throw new Error("invalid_route");
+  }
+  // 複数の共有先に対するロック取得順をそろえる。
+  return ids.sort();
+}
+
 module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool}) {
   return async function handleAlphaRoutes(req,res) {
     const actor = positiveId(req.authUserId);
@@ -63,6 +74,8 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
       const items = action === "create" ? normalizeItems(body.items) :
         action === "update" && "items" in body ? normalizeItems(body.items) : null;
       if (action === "create" && !items.length) throw new Error("invalid_route");
+      if (!["create","update"].includes(action) && "recipientIds" in body) throw new Error("invalid_route");
+      const recipients = normalizeRecipients(body.recipientIds,actor);
 
       const conn = await pool.getConnection();
       try {
@@ -81,6 +94,7 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
               WHERE g.recipient_id=? AND g.route_id=r.id))) FOR UPDATE`,[rid,actor,action,actor]);
           if (!rows.length) throw new Error("route_not_found");
           owner = rows[0].owner_id;
+          if (recipients.length && String(owner) !== actor) throw new Error("route_not_found");
         }
         let shared = false;
         if (action === "delete") await conn.query("DELETE FROM sharing.routes WHERE id=?",[routeId]);
@@ -107,6 +121,11 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
               VALUES(?,?,?,?) RETURNING route_id`,[routeId,index+1,sid,pid]);
           }
         }
+        // 共有に失敗した場合、経路と元記録との関連付けもまとめて取り消す。
+        for (const recipient of recipients) {
+          const [rows] = await conn.query("SELECT sharing.grant_route(?,?,?) AS shared",[actor,recipient,routeId]);
+          if (rows[0]?.shared !== true) throw new Error("route_recipient_unavailable");
+        }
         await conn.commit();
         return sendJson(res,200,{success:true,id:routeId,...(action==="share" ? {shared} : {})});
       } catch (error) {
@@ -115,7 +134,7 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
       } finally { conn.release(); }
     } catch (error) {
       const status = { invalid_route:400, route_creation_requires_pro:403, route_not_found:404,
-        route_item_not_found:404,route_has_hidden_items:409 }[error.message];
+        route_item_not_found:404,route_has_hidden_items:409,route_recipient_unavailable:409 }[error.message];
       if (status) return sendJson(res,status,{error:error.message});
       console.error("[alpha_routes]",error.code || "request_failed");
       return sendJson(res,500,{error:"route_failed"});

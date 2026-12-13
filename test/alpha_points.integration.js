@@ -98,10 +98,19 @@ async function main() {
     assert.ok(JSON.stringify((await call(b,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
     assert.ok(!JSON.stringify((await call(c,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
     const routes = sharing+"routes";
+    for (const [actor,expected] of [[a,true],[b,true],[c,false]]) {
+      const sources = await call(actor,road+"?routeSources=1");
+      assert.equal(sources.status,200,JSON.stringify(sources.body));
+      const source = sources.body.points.find(p=>String(p.id)===String(pointId));
+      assert.equal(Boolean(source),expected);
+      if (source) assert.ok(source.createdAt && Array.isArray(source.tags));
+    }
     const route = await call(a,routes,{action:"create",name:prefix,items:[{pointId}]});
     assert.equal(route.status,200,JSON.stringify(route.body));
     const routeId = route.body.id;
-    assert.equal((await call(a,routes,{action:"share",routeId,peerId:c})).body.shared,true);
+    assert.equal((await call(a,routes,{action:"update",routeId,name:prefix+" edited",items:[{pointId}]})).body.id,routeId);
+    assert.equal((await call(c,routes)).body.routes.some(r=>r.id===routeId),false);
+    assert.equal((await call(a,routes,{action:"update",routeId,name:prefix+" edited",items:[{pointId}],recipientIds:[c]})).status,200);
     const received = (await call(c,routes)).body.routes.find(r => r.id === routeId);
     assert.deepEqual(received.items,[],"sharing a route must not disclose private points");
     assert.equal((await call(c,routes,{action:"update",routeId,name:"Shared route"})).status,200);
