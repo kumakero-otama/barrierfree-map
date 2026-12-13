@@ -42,6 +42,12 @@ async function main() {
     assert.equal(created.status,201,JSON.stringify(created.body));
     const [pointId] = points;
     const detail = road+"?pointId="+pointId;
+    await pool.query("INSERT INTO roadinfo.road_info_note(point_id,body,created_by,is_deleted) VALUES(?,' ',?,false) RETURNING id",[pointId,a]);
+    assert.equal((await call(a,detail)).body.point.posts.length,1,"hide legacy blank posts");
+    const metadataChange = await call(a,road,{pointId,publicationLevel:0});
+    assert.equal(metadataChange.status,201);
+    assert.equal(metadataChange.body.noteId,null);
+    assert.equal((await call(a,detail)).body.point.posts.length,1,"visibility is not a post");
     const defaults = await call(a,sharing+"defaults");
     assert.equal(defaults.body.location_level,0,"PRO defaults must be private");
     assert.equal((await call(a,detail)).body.point.publicationLevel,0,"saved record must be private");

@@ -427,6 +427,7 @@ function createRoadInfoHandler({ sendJson }) {
                 createdAt: point.created_at,
                 ...(alpha ? {
                   publicationLevel: point.publication_level ?? 1,
+                  createdBy: point.created_by || null,
                   canManagePublication: point.owner_is_pro && String(point.created_by) === String(req.authUserId),
                 } : {}),
                 tags: tagRows.map((row) => ({
@@ -434,7 +435,7 @@ function createRoadInfoHandler({ sendJson }) {
                   code: row.code,
                   labelJa: row.label_ja,
                 })),
-                posts: noteRows.map((row) => ({
+                posts: noteRows.filter(row => !alpha || String(row.body || "").trim() || mediaByNoteId.get(row.id)?.length).map((row) => ({
                   id: row.id,
                   body: row.body,
                   createdAt: row.created_at,
@@ -726,7 +727,7 @@ function createRoadInfoHandler({ sendJson }) {
         }
 
         let noteId = null;
-        if (!deleteOnly) {
+        if (!deleteOnly && (!alpha || detail || images.length)) {
           const [noteResult] = await conn.query(
             `INSERT INTO roadinfo.road_info_note (point_id, body, created_by, is_deleted)
              VALUES (?, ?, ?, false)`,
