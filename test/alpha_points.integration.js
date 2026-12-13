@@ -62,6 +62,10 @@ async function main() {
     assert.equal((await call(c,sharing+"contact",{kind:"blocked",peerId:a,enabled:false})).status,200);
     assert.equal((await call(c,detail)).status,404);
     const list = road+"?centerLat=0&centerLng=0&radiusKm=1";
+    const includesPoint = async (actor, filter) => (await call(actor,list+"&visibility="+filter)).body.points.some(p => p.id===pointId);
+    assert.equal(await includesPoint(a,"public"),false);
+    assert.equal(await includesPoint(a,"my-private"),true);
+    assert.equal(await includesPoint(b,"my-private"),false);
     assert.ok(JSON.stringify((await call(b,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
     assert.ok(!JSON.stringify((await call(c,list)).body).includes('\"id\":'+JSON.stringify(pointId)));
     const routes = sharing+"routes";

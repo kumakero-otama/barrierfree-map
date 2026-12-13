@@ -36,6 +36,7 @@ function createRecordsHandler({ sendJson }) {
       const centerLng = Number(url.searchParams.get("centerLng"));
       const radiusKm = Number(url.searchParams.get("radiusKm"));
       const mineOnly = url.searchParams.get("mine") === "1";
+      const visibility = alpha ? url.searchParams.get("visibility") : null;
       const currentUserId = await resolveAuthenticatedUserId(req, pool);
       if (!currentUserId) {
         sendJson(res, 401, { error: "unauthorized" });
@@ -105,6 +106,14 @@ function createRecordsHandler({ sendJson }) {
             OR (s.publication_level IS NULL AND (${legacyPublic})))`
         : `(s.user_id = ? OR ${legacyPublic})`);
       params.push(currentUserId);
+      if (visibility === "public") {
+        whereClauses.push(`((s.publication_level=2 AND s.ended_at IS NOT NULL) OR
+          (s.publication_level IS NULL AND (${legacyPublic})))`);
+      } else if (visibility === "my-private") {
+        whereClauses.push(`s.user_id=? AND s.ended_at IS NOT NULL AND
+          (s.publication_level=0 OR (s.publication_level IS NULL AND NOT (${legacyPublic})))`);
+        params.push(currentUserId);
+      }
 
       // 中心点と半径が揃っている場合だけ、PostGIS の距離検索を有効にする。
       if (Number.isFinite(centerLat) && Number.isFinite(centerLng) && Number.isFinite(radiusKm) && radiusKm > 0) {

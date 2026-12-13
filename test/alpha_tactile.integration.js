@@ -74,6 +74,12 @@ async function main() {
     await expect(b,"/api/session/end",{sessionId:publicId,publicationLevel:0},403);
     assert.equal((await expect(b,"/api/session/end",{sessionId:publicId},200)).publicationLevel,2);
     assert.ok((await expect(c,paths,null,200)).paths.some(row => row.session_id === publicId));
+    const has = async (actor,filter,sessionId) => (await expect(actor,paths+"&visibility="+filter,null,200)).paths.some(row=>row.session_id===sessionId);
+    assert.equal(await has(a,"public",privateId),false);
+    assert.equal(await has(a,"my-private",privateId),true);
+    assert.equal(await has(b,"my-private",privateId),false);
+    assert.equal(await has(b,"my-private",publicId),false);
+    assert.equal(await has(c,"public",publicId),true);
     const overlapId = await makeProvisional(b,.2,.7);
     await expect(b,"/api/session/end",{sessionId:overlapId},200);
     const overlay = (await expect(c,paths,null,200)).publicOverlay;

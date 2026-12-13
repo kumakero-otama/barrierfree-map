@@ -458,6 +458,7 @@ function createRoadInfoHandler({ sendJson }) {
       const radiusKmRaw = Number(requestUrl.searchParams.get("radiusKm"));
       const radiusKm = Number.isFinite(radiusKmRaw) ? radiusKmRaw : 10;
       const mineOnly = requestUrl.searchParams.get("mine") === "1";
+      const visibility = alpha ? requestUrl.searchParams.get("visibility") : null;
 
       if (!Number.isFinite(centerLat) || !Number.isFinite(centerLng) || Math.abs(centerLat) > 90 || Math.abs(centerLng) > 180) {
         sendJson(res, 400, { error: "invalid_coordinates" });
@@ -501,6 +502,11 @@ function createRoadInfoHandler({ sendJson }) {
         if (alpha) {
           query += " AND (COALESCE(publication_level,1)=1 OR created_by=? OR EXISTS (SELECT FROM sharing.grants g WHERE g.point_id=road_info_point.id AND g.recipient_id=?))";
           params.push(req.authUserId,req.authUserId);
+        }
+        if (visibility === "public") query += " AND COALESCE(publication_level,1)=1";
+        if (visibility === "my-private") {
+          query += " AND publication_level=0 AND created_by=?";
+          params.push(req.authUserId);
         }
         query += " ORDER BY created_at DESC LIMIT 3000";
 
