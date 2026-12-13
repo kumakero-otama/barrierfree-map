@@ -353,7 +353,7 @@ function createRoadInfoHandler({ sendJson }) {
                   ST_Y(geom::geometry) AS lat,
                   ST_X(geom::geometry) AS lng,
                   status,
-                  created_at${alpha ? ", publication_level, created_by" : ""}
+                  created_at${alpha ? ", publication_level, created_by, EXISTS (SELECT FROM login.users u WHERE u.user_id=road_info_point.created_by AND u.is_active AND u.is_pro) AS owner_is_pro" : ""}
            FROM roadinfo.road_info_point
            WHERE id = ? AND status <> 'deleted'
            ${alpha ? "AND (COALESCE(publication_level,1)=1 OR created_by=? OR EXISTS (SELECT FROM sharing.grants g WHERE g.point_id=road_info_point.id AND g.recipient_id=?))" : ""}
@@ -427,7 +427,7 @@ function createRoadInfoHandler({ sendJson }) {
                 createdAt: point.created_at,
                 ...(alpha ? {
                   publicationLevel: point.publication_level ?? 1,
-                  canManagePublication: String(point.created_by) === String(req.authUserId),
+                  canManagePublication: point.owner_is_pro && String(point.created_by) === String(req.authUserId),
                 } : {}),
                 tags: tagRows.map((row) => ({
                   id: row.id,
@@ -624,6 +624,14 @@ function createRoadInfoHandler({ sendJson }) {
         let pointOwnerUserId = userId;
         let currentPointStatus = "active";
         const changesPublication = alpha && hasExistingPointId && body.publicationLevel !== undefined;
+        let pro = false;
+        if (alpha && (!hasExistingPointId || changesPublication)) {
+          const [users] = await conn.query("SELECT is_pro FROM login.users WHERE user_id=? AND is_active FOR UPDATE",[userId]);
+          pro = users[0]?.is_pro === true;
+          if (!pro && (changesPublication || (body.publicationLevel !== undefined && body.publicationLevel !== 1))) {
+            throw new Error("point_state_forbidden");
+          }
+        }
         if (hasExistingPointId) {
           const [pointRows] = await conn.query(
             `SELECT id, created_by, status${alpha ? ", publication_level" : ""}
@@ -656,7 +664,7 @@ function createRoadInfoHandler({ sendJson }) {
           }
         } else {
           const level = alpha
-            ? (body.publicationLevel ?? (await conn.query("SELECT location_level FROM sharing.record_defaults(?)",[userId]))[0][0]?.location_level)
+            ? (pro ? (body.publicationLevel ?? (await conn.query("SELECT location_level FROM sharing.record_defaults(?)",[userId]))[0][0]?.location_level) : 1)
             : null;
           if (alpha && ![0,1].includes(level)) throw new Error("invalid_publication_level");
           // 写真URLの権限制御が整うまでは、非公開情報に公開URLを作らない。

@@ -32,6 +32,8 @@ async function main() {
     const [a,b,c] = users, road = "/api/road-info", sharing = "/api/alpha-sharing/";
     await pool.query("UPDATE login.users SET is_pro=false WHERE user_id=?",[c]);
     assert.equal((await call(c,sharing+"users")).status,403);
+    assert.equal((await call(c,sharing+"defaults",{tactileLevel:2,locationLevel:0})).status,403);
+    assert.equal((await call(c,road,{lat:0,lng:0,clientSubmissionId:prefix+"-denied",publicationLevel:0})).status,403);
     assert.equal((await call(c,sharing+"contact",{kind:"bookmarked",peerId:a,enabled:true})).status,403);
     await pool.query("UPDATE login.users SET is_pro=true WHERE user_id=?",[c]);
     assert.equal((await call(c,sharing+"users")).status,200);

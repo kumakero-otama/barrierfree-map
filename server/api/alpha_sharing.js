@@ -23,7 +23,7 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
       if (url.pathname === "/api/alpha-sharing/defaults") {
         if (req.method === "GET") {
           const [rows] = await pool.query("SELECT * FROM sharing.record_defaults(?)",[actor]);
-          return rows.length ? sendJson(res, 200, rows[0]) : sendJson(res, 404, {error:"user_not_found"});
+          return rows.length ? sendJson(res, 200, rows[0].is_pro ? rows[0] : {...rows[0],tactile_level:2,location_level:1}) : sendJson(res, 404, {error:"user_not_found"});
         }
         if (req.method !== "POST") return sendJson(res, 405, {error:"method_not_allowed"});
         const body = await readBody(req);
@@ -34,7 +34,7 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
         try {
           await conn.beginTransaction();
           const [users] = await conn.query("SELECT is_pro FROM login.users WHERE user_id=? AND is_active FOR UPDATE",[actor]);
-          if (!users.length || (users[0].is_pro !== true && body.tactileLevel !== 2)) {
+          if (users[0]?.is_pro !== true) {
             await conn.rollback();
             return sendJson(res, 403, {error:"publication_level_not_allowed"});
           }
