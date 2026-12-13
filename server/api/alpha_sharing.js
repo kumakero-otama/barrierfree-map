@@ -48,6 +48,7 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
           throw error;
         } finally { conn.release(); }
       }
+      const body = req.method === "POST" ? await readBody(req) : null;
       if (["/api/alpha-sharing/users", "/api/alpha-sharing/contact"].includes(url.pathname)) {
         const [pro] = await pool.query("SELECT 1 FROM login.users WHERE user_id=? AND is_active AND is_pro",[actor]);
         if (!pro.length) return sendJson(res, 403, {error:"pro_mode_required"});
@@ -63,7 +64,6 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
         return sendJson(res, 200, {users});
       }
       if (req.method !== "POST") return sendJson(res, 404, {error:"not_found"});
-      const body = await readBody(req);
       const peer = id(body?.peerId);
       if (!peer || peer === actor) return sendJson(res, 400, {error:"invalid_peer"});
       const [peers] = await pool.query("SELECT 1 FROM login.users WHERE user_id=? AND is_active AND NOT COALESCE(is_guest,false)",[peer]);
