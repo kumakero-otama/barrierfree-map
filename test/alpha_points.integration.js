@@ -58,6 +58,8 @@ async function main() {
     assert.equal(defaults.body.location_level,0,"PRO defaults must be private");
     assert.equal((await call(a,detail)).body.point.publicationLevel,0,"saved record must be private");
     assert.equal(created.body.shared,true);
+    assert.equal((await call(b,detail)).body.point.sharedFromUsername,prefix+"a");
+    assert.equal((await call(a,detail)).body.point.sharedFromUsername,null);
     assert.equal((await call(b,detail)).status,200);
     assert.equal((await call(c,road,{pointId,detail:"no access"})).status,404);
     assert.equal((await call(a,sharing+"grant",{pointId,peerId:b})).body.shared,true);
@@ -67,6 +69,7 @@ async function main() {
     assert.equal((await call(b,road,{pointId,publicationLevel:1})).status,403);
     assert.equal((await call(a,road,{pointId,publicationLevel:1})).status,201);
     assert.equal((await call(c,detail)).status,200);
+    assert.equal((await call(c,detail)).body.point.sharedFromUsername,null);
     assert.equal((await call(a,road,{pointId,publicationLevel:0})).status,201);
     assert.equal((await call(c,detail)).status,404);
     assert.equal((await call(c,sharing+"contact",{kind:"blocked",peerId:a,enabled:true})).status,200);

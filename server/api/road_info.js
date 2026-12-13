@@ -353,12 +353,16 @@ function createRoadInfoHandler({ sendJson }) {
                   ST_Y(geom::geometry) AS lat,
                   ST_X(geom::geometry) AS lng,
                   status,
-                  created_at${alpha ? ", publication_level, created_by, EXISTS (SELECT FROM login.users u WHERE u.user_id=road_info_point.created_by AND u.is_active AND u.is_pro) AS owner_is_pro" : ""}
+                  created_at${alpha ? `, publication_level, created_by,
+                    EXISTS (SELECT FROM login.users u WHERE u.user_id=road_info_point.created_by AND u.is_active AND u.is_pro) AS owner_is_pro,
+                    (SELECT u.username FROM login.users u WHERE u.user_id=road_info_point.created_by
+                       AND EXISTS (SELECT FROM sharing.grants g WHERE g.point_id=road_info_point.id AND g.recipient_id=?))
+                       AS shared_from_username` : ""}
            FROM roadinfo.road_info_point
            WHERE id = ? AND status <> 'deleted'
            ${alpha ? "AND (COALESCE(publication_level,1)=1 OR created_by=? OR EXISTS (SELECT FROM sharing.grants g WHERE g.point_id=road_info_point.id AND g.recipient_id=?))" : ""}
            LIMIT 1`,
-          alpha ? [pointId, req.authUserId, req.authUserId] : [pointId]
+          alpha ? [req.authUserId, pointId, req.authUserId, req.authUserId] : [pointId]
         )
           .then(async ([pointRows]) => {
             if (!Array.isArray(pointRows) || pointRows.length < 1) {
@@ -428,6 +432,7 @@ function createRoadInfoHandler({ sendJson }) {
                 ...(alpha ? {
                   publicationLevel: point.publication_level ?? 1,
                   createdBy: point.created_by || null,
+                  sharedFromUsername: point.shared_from_username || null,
                   canManagePublication: point.owner_is_pro && String(point.created_by) === String(req.authUserId),
                 } : {}),
                 tags: tagRows.map((row) => ({
