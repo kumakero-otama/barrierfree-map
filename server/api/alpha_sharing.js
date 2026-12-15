@@ -103,7 +103,11 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
             AND owner.is_active AND owner.is_pro GROUP BY s.session_id`,[session,actor]);
         return rows.length ? sendJson(res,200,{users:rows[0].users}) : sendJson(res,404,{error:"record_not_found"});
       }
-      if (["/api/alpha-sharing/users", "/api/alpha-sharing/contact"].includes(url.pathname)) {
+      const isBlockRequest=req.method==="POST"&&url.pathname==="/api/alpha-sharing/contact"&&body?.kind==="blocked";
+      if (isBlockRequest) {
+        const [users]=await pool.query("SELECT 1 FROM login.users WHERE user_id=? AND is_active AND NOT COALESCE(is_guest,false)",[actor]);
+        if(!users.length)return sendJson(res,403,{error:"account_required"});
+      } else if (["/api/alpha-sharing/users", "/api/alpha-sharing/contact"].includes(url.pathname)) {
         const [pro] = await pool.query("SELECT 1 FROM login.users WHERE user_id=? AND is_active AND is_pro",[actor]);
         if (!pro.length) return sendJson(res, 403, {error:"pro_mode_required"});
       }
