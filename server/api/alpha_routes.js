@@ -52,6 +52,7 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
           u.username "ownerName",u.icon_url "ownerIcon",r.created_at "createdAt",
           (r.owner_id=viewer.id) "canManage",COALESCE(items.payload,'[]'::jsonb) items,
           COALESCE(items.hidden,false) "hasHiddenItems",
+          EXISTS (SELECT FROM sharing.contacts c WHERE c.owner_id=viewer.id AND c.peer_id=r.owner_id AND c.blocked) "ownerBlocked",
           COALESCE((
             SELECT jsonb_agg(jsonb_build_object('id',recipient.user_id::text,'username',recipient.username)
               ORDER BY recipient.username,recipient.user_id)

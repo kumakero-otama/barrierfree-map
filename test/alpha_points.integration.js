@@ -47,7 +47,7 @@ async function main() {
     const detail = road+"?pointId="+pointId;
     const recipients = sharing+"point-recipients?pointId="+pointId;
     assert.deepEqual((await call(a,recipients)).body.users.map(u=>u.id),[String(b)]);
-    assert.deepEqual((await call(b,recipients)).body,{owner:{id:String(a),username:prefix+"a"},users:[{id:String(b),username:prefix+"b"}]});
+    assert.deepEqual((await call(b,recipients)).body,{owner:{id:String(a),username:prefix+"a"},ownerBlocked:false,users:[{id:String(b),username:prefix+"b"}]});
     assert.equal((await call(c,recipients)).status,404);
     assert.equal((await call(b,sharing+"grant",{pointId,peerId:c})).body.shared,false);
     assert.equal((await call(a,sharing+"contact",{kind:"bookmarked",peerId:c,enabled:true})).status,200);
@@ -81,12 +81,14 @@ async function main() {
     const blockedDetail=await call(b,detail);
     assert.equal(blockedDetail.status,200,"blocking must preserve existing access");
     assert.equal(blockedDetail.body.point.sharedFromBlocked,true,"reopening shows the saved block");
+    assert.equal((await call(b,recipients)).body.ownerBlocked,true);
     const later=await call(a,road,{lat:0,lng:0,tagIds:[],images:[],detail:"blocked fixture",publicationLevel:0,clientSubmissionId:prefix+"-later",sharePeerId:b});
     assert.equal(later.status,201,JSON.stringify(later.body));
     points.push(later.body.pointId);
     assert.equal((await call(b,road+"?pointId="+later.body.pointId)).status,404);
     assert.equal((await call(b,sharing+"contact",{kind:"blocked",peerId:a,enabled:false})).status,200);
     assert.equal((await call(b,detail)).body.point.sharedFromBlocked,false);
+    assert.equal((await call(b,recipients)).body.ownerBlocked,false);
     assert.equal((await call(b,road+"?pointId="+later.body.pointId)).status,404,"unblocking must not revive a rejected share");
     assert.deepEqual((await call(b,notices)).body.notices,[]);
     const after=await call(a,road,{lat:0,lng:0,tagIds:[],images:[],detail:"unblocked fixture",publicationLevel:0,clientSubmissionId:prefix+"-after",sharePeerId:b});
