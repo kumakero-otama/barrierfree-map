@@ -357,12 +357,14 @@ function createRoadInfoHandler({ sendJson }) {
                     EXISTS (SELECT FROM login.users u WHERE u.user_id=road_info_point.created_by AND u.is_active AND u.is_pro) AS owner_is_pro,
                     (SELECT u.username FROM login.users u WHERE u.user_id=road_info_point.created_by
                        AND EXISTS (SELECT FROM sharing.grants g WHERE g.point_id=road_info_point.id AND g.recipient_id=?))
-                       AS shared_from_username` : ""}
+                       AS shared_from_username,
+                    EXISTS (SELECT FROM sharing.contacts c WHERE c.owner_id=? AND c.peer_id=road_info_point.created_by
+                      AND c.blocked) AS shared_from_blocked` : ""}
            FROM roadinfo.road_info_point
            WHERE id = ? AND status <> 'deleted'
            ${alpha ? "AND (COALESCE(publication_level,1)=1 OR created_by=? OR EXISTS (SELECT FROM sharing.grants g WHERE g.point_id=road_info_point.id AND g.recipient_id=?))" : ""}
            LIMIT 1`,
-          alpha ? [req.authUserId, pointId, req.authUserId, req.authUserId] : [pointId]
+          alpha ? [req.authUserId, req.authUserId, pointId, req.authUserId, req.authUserId] : [pointId]
         )
           .then(async ([pointRows]) => {
             if (!Array.isArray(pointRows) || pointRows.length < 1) {
@@ -433,6 +435,7 @@ function createRoadInfoHandler({ sendJson }) {
                   publicationLevel: point.publication_level ?? 1,
                   createdBy: point.created_by || null,
                   sharedFromUsername: point.shared_from_username || null,
+                  sharedFromBlocked: Boolean(point.shared_from_username && point.shared_from_blocked),
                   canManagePublication: point.owner_is_pro && String(point.created_by) === String(req.authUserId),
                 } : {}),
                 tags: tagRows.map((row) => ({
