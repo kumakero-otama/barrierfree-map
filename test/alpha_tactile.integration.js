@@ -63,6 +63,8 @@ async function main() {
     const notices="/api/alpha-sharing/notices";
     const first=(await expect(b,notices,null,200)).notices;
     assert.deepEqual(first.map(({kind,sender})=>({kind,sender})),[{kind:"path",sender:prefix+"a"}]);
+    assert.equal(first[0].sessionId,privateId);
+    assert.equal(first[0].pointId,null);
     await expect(b,notices,{ids:first.map(n=>n.id)},200);
     await expect(a,"/api/alpha-sharing/grant",{sessionId:privateId,peerId:b},200);
     assert.deepEqual((await expect(b,notices,null,200)).notices,[],"duplicate grant must not re-notify");
@@ -73,10 +75,14 @@ async function main() {
     assert.equal((await expect(a,detail,null,200)).session.sharedFromUsername,null);
     const recipients = "/api/alpha-sharing/session-recipients?sessionId="+privateId;
     assert.deepEqual((await expect(a,recipients,null,200)).users.map(u=>u.id),[String(b)]);
-    await expect(b,recipients,null,404);
+    assert.deepEqual((await expect(b,recipients,null,200)).owner,{id:String(a),username:prefix+"a"});
+    assert.deepEqual((await expect(b,recipients,null,200)).users.map(u=>u.id),[String(b)]);
+    await expect(c,recipients,null,404);
+    assert.equal((await expect(b,"/api/alpha-sharing/grant",{sessionId:privateId,peerId:c},200)).shared,false);
     const pub="/api/alpha-sharing/session-publication";
     await expect(b,pub,{sessionId:privateId,publicationLevel:2},403);
     await expect(a,pub,{sessionId:privateId,publicationLevel:2},200);
+    await expect(c,recipients,null,404);
     assert.equal((await expect(c,detail,null,200)).session.isPublic,true);
     await expect(a,pub,{sessionId:privateId,publicationLevel:0},200);
     await expect(c,detail,null,404);

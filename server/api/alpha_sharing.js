@@ -52,6 +52,7 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
       if (url.pathname === "/api/alpha-sharing/notices") {
         if (req.method === "GET") {
           const [notices]=await pool.query(`SELECT g.notice_id AS id, u.username AS sender,
+            p.id::text AS "pointId",s.session_id::text AS "sessionId",
             CASE WHEN g.point_id IS NULL THEN 'path' ELSE 'place' END AS kind
             FROM sharing.grants g
             LEFT JOIN roadinfo.road_info_point p ON p.id=g.point_id AND p.status <> 'deleted'
@@ -93,15 +94,17 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
       if (url.pathname === "/api/alpha-sharing/session-recipients" && req.method === "GET") {
         const session = url.searchParams.get("sessionId");
         if (!uuid.test(session || "")) return sendJson(res,400,{error:"invalid_record"});
-        const [rows] = await pool.query(`SELECT COALESCE(
+        const [rows] = await pool.query(`SELECT jsonb_build_object('id',owner.user_id::text,'username',owner.username) AS owner, COALESCE(
           jsonb_agg(jsonb_build_object('id',u.user_id::text,'username',u.username) ORDER BY u.username,u.user_id)
             FILTER (WHERE u.user_id IS NOT NULL),'[]'::jsonb) AS users
           FROM tactile.sessions s JOIN login.users owner ON owner.user_id=s.user_id
           LEFT JOIN sharing.grants g ON g.session_id=s.session_id
           LEFT JOIN login.users u ON u.user_id=g.recipient_id
-          WHERE s.session_id=?::uuid AND s.user_id=? AND s.is_active AND s.ended_at IS NOT NULL
-            AND owner.is_active AND owner.is_pro GROUP BY s.session_id`,[session,actor]);
-        return rows.length ? sendJson(res,200,{users:rows[0].users}) : sendJson(res,404,{error:"record_not_found"});
+          WHERE s.session_id=?::uuid AND s.is_active AND s.ended_at IS NOT NULL AND owner.is_active
+            AND ((s.user_id=? AND owner.is_pro) OR EXISTS (
+              SELECT FROM sharing.grants mine WHERE mine.session_id=s.session_id AND mine.recipient_id=?))
+          GROUP BY s.session_id,owner.user_id,owner.username`,[session,actor,actor]);
+        return rows.length ? sendJson(res,200,{owner:rows[0].owner,users:rows[0].users}) : sendJson(res,404,{error:"record_not_found"});
       }
       const isBlockRequest=req.method==="POST"&&url.pathname==="/api/alpha-sharing/contact"&&body?.kind==="blocked";
       if (isBlockRequest) {
@@ -126,16 +129,18 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
       if (req.method === "GET" && url.pathname === "/api/alpha-sharing/point-recipients") {
         const point = id(url.searchParams.get("pointId"));
         if (!point) return sendJson(res,400,{error:"invalid_record"});
-        const [rows] = await pool.query(`SELECT COALESCE(
+        const [rows] = await pool.query(`SELECT jsonb_build_object('id',owner.user_id::text,'username',owner.username) AS owner, COALESCE(
           jsonb_agg(jsonb_build_object('id',u.user_id::text,'username',u.username) ORDER BY u.username,u.user_id)
             FILTER (WHERE u.user_id IS NOT NULL),'[]'::jsonb) AS users
           FROM roadinfo.road_info_point p JOIN login.users owner ON owner.user_id=p.created_by
           LEFT JOIN sharing.grants g ON g.point_id=p.id
           LEFT JOIN login.users u ON u.user_id=g.recipient_id
-          WHERE p.id=? AND p.created_by=? AND p.status <> 'deleted' AND owner.is_active AND owner.is_pro
-          GROUP BY p.id`,[point,actor]);
+          WHERE p.id=? AND p.status <> 'deleted' AND owner.is_active
+            AND ((p.created_by=? AND owner.is_pro) OR EXISTS (
+              SELECT FROM sharing.grants mine WHERE mine.point_id=p.id AND mine.recipient_id=?))
+          GROUP BY p.id,owner.user_id,owner.username`,[point,actor,actor]);
         if (!rows.length) return sendJson(res,404,{error:"record_not_found"});
-        return sendJson(res,200,{users:rows[0].users});
+        return sendJson(res,200,{owner:rows[0].owner,users:rows[0].users});
       }
       if (req.method !== "POST") return sendJson(res, 404, {error:"not_found"});
       const peer = id(body?.peerId);

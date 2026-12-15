@@ -47,7 +47,9 @@ async function main() {
     const detail = road+"?pointId="+pointId;
     const recipients = sharing+"point-recipients?pointId="+pointId;
     assert.deepEqual((await call(a,recipients)).body.users.map(u=>u.id),[String(b)]);
-    assert.equal((await call(b,recipients)).status,404);
+    assert.deepEqual((await call(b,recipients)).body,{owner:{id:String(a),username:prefix+"a"},users:[{id:String(b),username:prefix+"b"}]});
+    assert.equal((await call(c,recipients)).status,404);
+    assert.equal((await call(b,sharing+"grant",{pointId,peerId:c})).body.shared,false);
     assert.equal((await call(a,sharing+"contact",{kind:"bookmarked",peerId:c,enabled:true})).status,200);
     const results = await call(a,sharing+"users?mode=pro&q="+prefix);
     assert.deepEqual(results.body.users.map(u=>u.id),[String(c),String(b)]);
@@ -65,6 +67,9 @@ async function main() {
     const first=(await call(b,notices)).body.notices;
     assert.equal(first.length,1);
     assert.equal(first[0].kind,"place");
+    assert.equal(first[0].pointId,String(pointId));
+    assert.equal(first[0].sessionId,null);
+    assert.deepEqual((await call(c,notices)).body.notices,[]);
     assert.equal(first[0].sender,prefix+"a");
     assert.equal((await call(a,notices,{ids:[first[0].id]})).status,200);
     assert.equal((await call(b,notices)).body.notices.length,1,"other users cannot acknowledge the notice");
@@ -90,6 +95,7 @@ async function main() {
     assert.equal((await call(b,road,{pointId,publicationLevel:1})).status,403);
     assert.equal((await call(a,road,{pointId,publicationLevel:1})).status,201);
     assert.equal((await call(c,detail)).status,200);
+    assert.equal((await call(c,recipients)).status,404,"public place viewers cannot inspect the roster");
     assert.equal((await call(c,detail)).body.point.sharedFromUsername,null);
     assert.equal((await call(a,road,{pointId,publicationLevel:0})).status,201);
     assert.equal((await call(c,detail)).status,404);
@@ -137,11 +143,13 @@ async function main() {
     assert.equal(received.createdAt,original.createdAt,"edits must preserve original creation time");
     assert.equal(received.hasHiddenItems,true);
     assert.equal(received.canManage,false);
-    assert.deepEqual(received.recipients,[]);
+    assert.deepEqual(received.recipients,[{id:String(c),username:prefix+"c"}]);
     assert.equal((await call(c,routes,{action:"update",routeId,name:"Shared route"})).status,200);
     assert.equal((await call(c,routes,{action:"update",routeId,replaceRecipientIds:[]})).status,404);
     assert.equal((await call(c,routes,{action:"update",routeId,items:[]})).status,409);
     assert.deepEqual((await call(a,routes)).body.routes.find(r=>r.id===routeId).recipients.map(r=>r.id),[String(c)]);
+    assert.equal((await call(a,routes,{action:"update",routeId,replaceRecipientIds:[b,c]})).status,200);
+    assert.deepEqual((await call(b,routes)).body.routes.find(r=>r.id===routeId).recipients.map(r=>r.id),[String(b),String(c)]);
     assert.equal((await call(a,routes,{action:"update",routeId,replaceRecipientIds:[b]})).status,200);
     assert.ok(!(await call(c,routes)).body.routes.some(r => r.id === routeId));
     const sharedWithB=(await call(b,routes)).body.routes.find(r=>r.id===routeId);

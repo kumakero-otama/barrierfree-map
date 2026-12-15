@@ -52,12 +52,12 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
           u.username "ownerName",u.icon_url "ownerIcon",r.created_at "createdAt",
           (r.owner_id=viewer.id) "canManage",COALESCE(items.payload,'[]'::jsonb) items,
           COALESCE(items.hidden,false) "hasHiddenItems",
-          CASE WHEN r.owner_id=viewer.id THEN COALESCE((
+          COALESCE((
             SELECT jsonb_agg(jsonb_build_object('id',recipient.user_id::text,'username',recipient.username)
               ORDER BY recipient.username,recipient.user_id)
             FROM sharing.route_grants g JOIN login.users recipient ON recipient.user_id=g.recipient_id
             WHERE g.route_id=r.id
-          ),'[]'::jsonb) ELSE '[]'::jsonb END recipients
+          ),'[]'::jsonb) recipients
           FROM sharing.routes r JOIN login.users u ON u.user_id=r.owner_id
           CROSS JOIN (SELECT ?::bigint AS id) viewer
           LEFT JOIN LATERAL (
