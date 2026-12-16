@@ -14,7 +14,7 @@ async function main() {
   const prefix = "alpha-fixture-" + randomUUID().replaceAll("-", "");
   const users = [];
   const points = [];
-  async function call(actor, path, body) {
+  async function call(actor, path, body, retry=true) {
     const response = await fetch(new URL(path, base), {
       method: body ? "POST" : "GET",
       headers: {Authorization: "Bearer " + createAccessToken(actor, {expiresInSeconds:120}),
@@ -22,7 +22,13 @@ async function main() {
       body: body && JSON.stringify(body),
       signal: AbortSignal.timeout(12000),
     });
-    return {status: response.status, body: await response.json()};
+    const result=await response.json();
+    const delay=Number(result.retryAfterSeconds);
+    if(retry&&!body&&response.status===429&&delay>0&&delay<=60){
+      await new Promise(resolve=>setTimeout(resolve,(delay+1)*1000));
+      return call(actor,path,body,false);
+    }
+    return {status: response.status, body: result};
   }
   try {
     for (const suffix of ["a","b","c","d"]) {
