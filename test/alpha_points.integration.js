@@ -25,11 +25,11 @@ async function main() {
     return {status: response.status, body: await response.json()};
   }
   try {
-    for (const suffix of ["a","b","c"]) {
+    for (const suffix of ["a","b","c","d"]) {
       const [rows] = await pool.query("WITH fixture AS (INSERT INTO login.users(username,is_pro,is_guest) VALUES(?,true,false) RETURNING user_id) SELECT user_id FROM fixture",[prefix+suffix]);
       users.push(rows[0].user_id);
     }
-    const [a,b,c] = users, road = "/api/road-info", sharing = "/api/alpha-sharing/";
+    const [a,b,c,d] = users, road = "/api/road-info", sharing = "/api/alpha-sharing/";
     await pool.query("UPDATE login.users SET is_pro=false WHERE user_id=?",[c]);
     const proCandidates=await call(a,sharing+"users?mode=pro&q=");
     assert.ok(proCandidates.body.users.some(u=>u.id===String(b)));
@@ -52,7 +52,7 @@ async function main() {
     assert.equal((await call(b,sharing+"grant",{pointId,peerId:c})).body.shared,false);
     assert.equal((await call(a,sharing+"contact",{kind:"bookmarked",peerId:c,enabled:true})).status,200);
     const results = await call(a,sharing+"users?mode=pro&q="+prefix);
-    assert.deepEqual(results.body.users.map(u=>u.id),[String(c),String(b)]);
+    assert.deepEqual(results.body.users.map(u=>u.id),[String(c),String(b),String(d)]);
     await pool.query("INSERT INTO roadinfo.road_info_note(point_id,body,created_by,is_deleted) VALUES(?,' ',?,false) RETURNING id",[pointId,a]);
     assert.equal((await call(a,detail)).body.point.posts.length,1,"hide legacy blank posts");
     const metadataChange = await call(a,road,{pointId,publicationLevel:0});
@@ -112,6 +112,29 @@ async function main() {
     assert.equal((await call(c,detail)).status,404);
     assert.equal((await call(c,sharing+"contact",{kind:"blocked",peerId:a,enabled:true})).status,200);
     assert.equal((await call(a,sharing+"grant",{pointId,peerId:c})).body.shared,false);
+    const replace=sharing+"replace-recipients";
+    assert.equal((await call(b,replace,{pointId,recipientIds:[]})).status,404);
+    assert.equal((await call(a,replace,{pointId,recipientIds:[b,b]})).status,400);
+    // C への追加後に D が拒否されても、C の共有通知・B の共有権限は変わらない。
+    // ブロック対象の D を最後にするため、一時的にブロックを切り替える。
+    assert.equal((await call(c,sharing+"contact",{kind:"blocked",peerId:a,enabled:false})).status,200);
+    assert.equal((await call(d,sharing+"contact",{kind:"blocked",peerId:a,enabled:true})).status,200);
+    const deniedReplace=await call(a,replace,{pointId,recipientIds:[c,d]});
+    assert.equal(deniedReplace.status,409);
+    assert.deepEqual(deniedReplace.body,{error:"recipient_unavailable"});
+    assert.deepEqual((await call(a,recipients)).body.users.map(u=>u.id),[String(b)]);
+    assert.deepEqual((await call(c,notices)).body.notices,[]);
+    assert.equal((await call(c,detail)).status,404);
+    assert.equal((await call(b,sharing+"contact",{kind:"blocked",peerId:a,enabled:true})).status,200);
+    assert.equal((await call(a,replace,{pointId,recipientIds:[b]})).status,200,"retaining a blocked grant must work");
+    assert.equal((await call(a,replace,{pointId,recipientIds:[c]})).status,200);
+    assert.equal((await call(b,detail)).status,404);
+    assert.equal((await call(c,detail)).status,200);
+    assert.equal((await call(c,notices)).body.notices.length,1);
+    assert.equal((await call(a,replace,{pointId,recipientIds:[]})).status,200);
+    assert.deepEqual((await call(a,recipients)).body.users,[]);
+    assert.equal((await call(b,sharing+"contact",{kind:"blocked",peerId:a,enabled:false})).status,200);
+    assert.equal((await call(a,replace,{pointId,recipientIds:[b]})).status,200);
     assert.equal((await call(c,sharing+"contact",{kind:"blocked",peerId:a,enabled:false})).status,200);
     assert.equal((await call(c,detail)).status,404);
     const list = road+"?centerLat=0&centerLng=0&radiusKm=1";

@@ -49,6 +49,51 @@ module.exports = function createAlphaSharing({sendJson, pool = createDbPool().po
         } finally { conn.release(); }
       }
       const body = req.method === "POST" ? await readBody(req) : null;
+      if (url.pathname === "/api/alpha-sharing/replace-recipients") {
+        if (req.method !== "POST") return sendJson(res,405,{error:"method_not_allowed"});
+        const session = typeof body?.sessionId === "string" && uuid.test(body.sessionId) ? body.sessionId : null;
+        const point = id(body?.pointId);
+        if (Boolean(session) === Boolean(point) || (session && body.pointId != null) || (point && body.sessionId != null)) {
+          return sendJson(res,400,{error:"invalid_record"});
+        }
+        const recipients = Array.isArray(body?.recipientIds) ? body.recipientIds.map(id) : null;
+        if (!recipients || recipients.length > 30 || recipients.some(peer=>!peer || peer===actor)
+          || new Set(recipients).size !== recipients.length) return sendJson(res,400,{error:"invalid_recipients"});
+        const conn = await pool.getConnection();
+        try {
+          await conn.beginTransaction();
+          const [owned] = session
+            ? await conn.query(`SELECT 1 FROM tactile.sessions s JOIN login.users u ON u.user_id=s.user_id
+              WHERE s.session_id=?::uuid AND s.user_id=? AND s.is_active AND s.ended_at IS NOT NULL
+                AND u.is_active AND u.is_pro AND NOT COALESCE(u.is_guest,false) FOR UPDATE OF s`,[session,actor])
+            : await conn.query(`SELECT 1 FROM roadinfo.road_info_point p JOIN login.users u ON u.user_id=p.created_by
+              WHERE p.id=?::bigint AND p.created_by=? AND p.status <> 'deleted'
+                AND u.is_active AND u.is_pro AND NOT COALESCE(u.is_guest,false) FOR UPDATE OF p`,[point,actor]);
+          if (!owned.length) {
+            await conn.rollback();
+            return sendJson(res,404,{error:"record_not_found"});
+          }
+          const [grants] = await conn.query(`SELECT recipient_id::text AS id FROM sharing.grants
+            WHERE session_id=?::uuid OR point_id=?::bigint FOR UPDATE`,[session,point]);
+          const existing = new Set(grants.map(grant=>grant.id));
+          // 既存の共有は通知も含めて維持し、新規追加だけをブロック判定する。
+          for (const peer of recipients.slice().sort((a,b)=>a.length-b.length||a.localeCompare(b))) {
+            if (existing.has(peer)) continue;
+            const [rows] = await conn.query("SELECT sharing.grant_record(?,?,?::uuid,?::bigint) AS shared",[actor,peer,session,point]);
+            if (rows[0]?.shared !== true) {
+              await conn.rollback();
+              return sendJson(res,409,{error:"recipient_unavailable"});
+            }
+          }
+          await conn.query(`DELETE FROM sharing.grants WHERE (session_id=?::uuid OR point_id=?::bigint)
+            AND NOT (recipient_id=ANY(?::bigint[]))`,[session,point,recipients]);
+          await conn.commit();
+          return sendJson(res,200,{success:true});
+        } catch (error) {
+          await conn.rollback();
+          throw error;
+        } finally { conn.release(); }
+      }
       if (url.pathname === "/api/alpha-sharing/notices") {
         if (req.method === "GET") {
           const [notices]=await pool.query(`SELECT g.notice_id AS id, u.username AS sender,

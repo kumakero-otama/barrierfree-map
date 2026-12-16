@@ -26,7 +26,12 @@ async function main() {
     return {status: response.status, body: await response.json()};
   }
   async function expect(actor, path, body, status) {
-    const result = await call(actor, path, body);
+    let result = await call(actor, path, body);
+    const retryAfter=Number(result.body?.retryAfterSeconds);
+    if(!body&&result.status===429&&retryAfter>0&&retryAfter<=60){
+      await new Promise(resolve=>setTimeout(resolve,(retryAfter+1)*1000));
+      result=await call(actor,path,body);
+    }
     assert.equal(result.status, status, path + ": " + JSON.stringify(result.body));
     return result.body;
   }
@@ -79,6 +84,19 @@ async function main() {
     assert.deepEqual((await expect(b,recipients,null,200)).users.map(u=>u.id),[String(b)]);
     await expect(c,recipients,null,404);
     assert.equal((await expect(b,"/api/alpha-sharing/grant",{sessionId:privateId,peerId:c},200)).shared,false);
+    const replace="/api/alpha-sharing/replace-recipients";
+    const block="/api/alpha-sharing/contact";
+    await expect(b,replace,{sessionId:privateId,recipientIds:[]},404);
+    await expect(c,block,{kind:"blocked",peerId:a,enabled:true},200);
+    assert.deepEqual(await expect(a,replace,{sessionId:privateId,recipientIds:[c]},409),{error:"recipient_unavailable"});
+    assert.deepEqual((await expect(a,recipients,null,200)).users.map(u=>u.id),[String(b)]);
+    await expect(c,block,{kind:"blocked",peerId:a,enabled:false},200);
+    await expect(a,replace,{sessionId:privateId,recipientIds:[c]},200);
+    await expect(b,detail,null,404);
+    await expect(c,detail,null,200);
+    await expect(a,replace,{sessionId:privateId,recipientIds:[]},200);
+    await expect(c,detail,null,404);
+    await expect(a,replace,{sessionId:privateId,recipientIds:[b]},200);
     const pub="/api/alpha-sharing/session-publication";
     await expect(b,pub,{sessionId:privateId,publicationLevel:2},403);
     await expect(a,pub,{sessionId:privateId,publicationLevel:2},200);
