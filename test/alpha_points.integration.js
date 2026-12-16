@@ -90,6 +90,8 @@ async function main() {
     assert.equal((await call(b,recipients)).body.ownerBlocked,true);
     const later=await call(a,road,{lat:0,lng:0,tagIds:[],images:[],detail:"blocked fixture",publicationLevel:0,clientSubmissionId:prefix+"-later",sharePeerId:b});
     assert.equal(later.status,201,JSON.stringify(later.body));
+    assert.equal(later.body.shared,false);
+    assert.equal(later.body.shareError,"recipient_unavailable");
     points.push(later.body.pointId);
     assert.equal((await call(b,road+"?pointId="+later.body.pointId)).status,404);
     assert.equal((await call(b,sharing+"contact",{kind:"blocked",peerId:a,enabled:false})).status,200);

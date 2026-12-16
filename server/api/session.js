@@ -1,6 +1,7 @@
 const { createDbPool } = require("../db");
 const { createLogger } = require("../logger");
 const { resolveAuthenticatedUserId } = require("../auth_user");
+const { tryInitialRecordShare } = require("../initial_record_share");
 const path = require("path");
 
 // PostgreSQL の UUID 列へ渡す前に、外部入力を正規形の UUID 文字列へ限定する。
@@ -192,7 +193,7 @@ function createSessionHandler({ sendJson, deletedSessionKeys, canceledSessionIds
           return sendJson(res, 400, {error:"invalid_share_recipient"});
         }
         const conn = await pool.getConnection();
-        let result, shared;
+        let result, shareResult;
         try {
           await conn.beginTransaction();
           await conn.query("SELECT 1 FROM login.users WHERE user_id=? FOR UPDATE",[userId]);
@@ -202,9 +203,8 @@ function createSessionHandler({ sendJson, deletedSessionKeys, canceledSessionIds
             [sessionId, userId, endedAt, data.publicationLevel ?? null]
           );
           result = rows[0]?.result;
-          if (peer && initial[0] && !initial[0].ended_at && (result === 0 || result === 2)) {
-            const [grants] = await conn.query("SELECT sharing.grant_record(?,?,?::uuid,NULL::bigint) AS shared",[userId,peer,sessionId]);
-            shared = grants[0]?.shared === true;
+          if (peer && initial[0] && (result === 0 || result === 2)) {
+            shareResult = await tryInitialRecordShare(conn,userId,peer,sessionId,null,Boolean(initial[0].ended_at));
           }
           await conn.commit();
         } catch (error) {
@@ -216,7 +216,7 @@ function createSessionHandler({ sendJson, deletedSessionKeys, canceledSessionIds
         if (result === -3) return sendJson(res, 409, { error: "session_path_or_tags_required" });
         if (result !== 0 && result !== 2) throw new Error("unexpected_publication_result");
         return sendJson(res, 200, { success: true, sessionId, updated: 1, publicationLevel: result,
-          ...(shared === undefined ? {} : {shared}) });
+          ...shareResult });
       }
 
       const [result] = await pool.query(

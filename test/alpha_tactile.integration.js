@@ -65,6 +65,7 @@ async function main() {
     const saved = await expect(a,"/api/session/end",{sessionId:privateId,publicationLevel:0,sharePeerId:b},200);
     assert.equal(saved.publicationLevel,0);
     assert.equal(saved.shared,true);
+    assert.equal((await expect(a,"/api/session/end",{sessionId:privateId,publicationLevel:0,sharePeerId:b},200)).shared,true);
     const notices="/api/alpha-sharing/notices";
     const first=(await expect(b,notices,null,200)).notices;
     assert.deepEqual(first.map(({kind,sender})=>({kind,sender})),[{kind:"path",sender:prefix+"a"}]);

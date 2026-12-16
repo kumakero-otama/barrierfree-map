@@ -6,6 +6,7 @@ const { resolveAuthenticatedUserId } = require("../auth_user");
 const { loadRoadInfoConfig } = require("../road_info_config");
 const { isRoadInfoAdmin, isPointOwner } = require("../road_info_authorization");
 const { ROAD_INFO_MAX_BODY_BYTES } = require("../road_info_limits");
+const { tryInitialRecordShare } = require("../initial_record_share");
 
 const UPLOAD_ROOT = path.join(__dirname, "..", "..", "uploads", "road_info_media");
 // 完了はDB制約が許すhiddenへ寄せる（詳細・履歴を残し、地図一覧から除外）。
@@ -800,12 +801,10 @@ function createRoadInfoHandler({ sendJson }) {
           await refreshUserRoadPostCount(conn, pointOwnerUserId);
         }
 
-        let shared;
+        let shareResult;
         if (alpha && !hasExistingPointId && body.sharePeerId !== undefined) {
           if (!/^[1-9]\d{0,17}$/.test(String(body.sharePeerId))) throw new Error("invalid_share_recipient");
-          const [grants] = await conn.query("SELECT sharing.grant_record(?,?,NULL::uuid,?::bigint) AS shared",
-            [userId, String(body.sharePeerId), pointId]);
-          shared = grants[0]?.shared === true;
+          shareResult = await tryInitialRecordShare(conn,userId,String(body.sharePeerId),null,pointId);
         }
         const responsePayload = {
           success: true,
@@ -814,7 +813,7 @@ function createRoadInfoHandler({ sendJson }) {
           tagsCount: resolvedTagIds.length,
           createdTags,
           mediaCount: images.length,
-          ...(shared === undefined ? {} : {shared}),
+          ...shareResult,
         };
         if (!hasExistingPointId) {
           await conn.query(
