@@ -137,6 +137,10 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
           for (const [sid,pid] of items) {
             const [rows] = await conn.query("SELECT sharing.route_item_visible(?,?,?) visible",[actor,sid,pid]);
             if (!rows[0]?.visible) throw new Error("route_item_not_found");
+            if (String(owner)!==actor) {
+              const [ownerAccess]=await conn.query("SELECT sharing.route_item_visible(?,?,?) visible",[owner,sid,pid]);
+              if(!ownerAccess[0]?.visible)throw new Error("route_item_not_visible_to_owner");
+            }
           }
           await conn.query("DELETE FROM sharing.route_items WHERE route_id=?",[routeId]);
           for (const [index,[sid,pid]] of items.entries()) {
@@ -166,7 +170,8 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
       } finally { conn.release(); }
     } catch (error) {
       const status = { invalid_route:400, route_creation_requires_pro:403, route_not_found:404,
-        route_item_not_found:404,route_has_hidden_items:409,route_recipient_unavailable:409 }[error.message];
+        route_item_not_found:404,route_has_hidden_items:409,route_recipient_unavailable:409,
+        route_item_not_visible_to_owner:409 }[error.message];
       if (status) return sendJson(res,status,{error:error.message});
       console.error("[alpha_routes]",error.code || "request_failed");
       return sendJson(res,500,{error:"route_failed"});
