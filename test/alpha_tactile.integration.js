@@ -28,7 +28,7 @@ async function main() {
   async function expect(actor, path, body, status) {
     let result = await call(actor, path, body);
     const retryAfter=Number(result.body?.retryAfterSeconds);
-    if(!body&&result.status===429&&retryAfter>0&&retryAfter<=60){
+    if(result.status===429&&result.body?.error==="rate_limited"&&retryAfter>0&&retryAfter<=60){
       await new Promise(resolve=>setTimeout(resolve,(retryAfter+1)*1000));
       result=await call(actor,path,body);
     }
