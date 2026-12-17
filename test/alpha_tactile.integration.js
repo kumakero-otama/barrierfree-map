@@ -135,6 +135,35 @@ async function main() {
       Math.abs(line[1][0] - 0.0007) < 1e-12));
     const ranking = await expect(c,"/api/public/tactile-ranking",null,200);
     assert.ok(!ranking.ranking.some(row => row.username === prefix+"a"));
+
+    await pool.query("UPDATE login.users SET is_pro=true WHERE user_id=?",[b]);
+    const bPrivate = await makeProvisional(b);
+    const bCopyOnly = await makeProvisional(b);
+    for (const sessionId of [bPrivate,bCopyOnly]) {
+      await expect(b,"/api/session/end",{sessionId,publicationLevel:0},200);
+    }
+    const routes = "/api/alpha-sharing/routes";
+    const original = await expect(a,routes,{action:"create",name:prefix,items:[{sessionId:privateId}],recipientIds:[b]},200);
+    const originalItems = async () => (await expect(a,routes,null,200)).routes.find(route=>route.id===original.id).items.map(item=>item.sessionId);
+    const bDetail = "/api/tactile-session-info?sessionId="+bPrivate;
+    const copyOnlyDetail = "/api/tactile-session-info?sessionId="+bCopyOnly;
+    await expect(a,bDetail,null,404);
+    await expect(a,block,{kind:"blocked",peerId:b,enabled:true},200);
+    const editedItems = [{sessionId:privateId},{sessionId:bPrivate}];
+    assert.equal((await expect(b,routes,{action:"update",routeId:original.id,items:editedItems},409)).error,"route_item_not_visible_to_owner");
+    assert.deepEqual(await originalItems(),[privateId]);
+    await expect(a,bDetail,null,404);
+    await expect(a,block,{kind:"blocked",peerId:b,enabled:false},200);
+    await expect(b,routes,{action:"update",routeId:original.id,items:editedItems},200);
+    assert.deepEqual(await originalItems(),[privateId,bPrivate]);
+    assert.equal((await expect(a,bDetail,null,200)).session.sharedFromUsername,prefix+"b");
+    assert.equal(await has(a,"with-private",bPrivate),true);
+    assert.equal(await has(c,"public",bPrivate),false);
+    await expect(c,bDetail,null,404);
+    const copy = await expect(b,routes,{action:"create",name:prefix+" copy",items:[...editedItems,{sessionId:bCopyOnly}]},200);
+    assert.notEqual(copy.id,original.id);
+    assert.ok(!(await expect(a,routes,null,200)).routes.some(route=>route.id===copy.id));
+    await expect(a,copyOnlyDetail,null,404);
   } finally {
     for (const {sessionId,actor} of sessions) {
       await pool.query("DELETE FROM tactile.way_snapshots w USING tactile.sessions s WHERE w.record_id=s.session_id AND s.session_id=? AND s.user_id=?",[sessionId,actor]);

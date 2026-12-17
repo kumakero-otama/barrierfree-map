@@ -128,18 +128,31 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
         if (action === "unshare") await conn.query("DELETE FROM sharing.route_grants WHERE route_id=? AND recipient_id=?",[routeId,peer]);
         if (action === "update" && name) await conn.query("UPDATE sharing.routes SET name=? WHERE id=?",[name,routeId]);
         if (items) {
+          let previousItems = new Set();
           // 見えない元記録を持つユーザーが並べ替えで意図せず削除することを防止。
           if (action === "update") {
             const [hidden] = await conn.query(`SELECT 1 FROM sharing.route_items WHERE route_id=?
               AND NOT sharing.route_item_visible(?,session_id,point_id) LIMIT 1`,[routeId,actor]);
             if (hidden.length) throw new Error("route_has_hidden_items");
+            if (String(owner)!==actor) {
+              const [existing] = await conn.query(
+                "SELECT session_id::text AS id FROM sharing.route_items WHERE route_id=? AND session_id IS NOT NULL",[routeId]);
+              previousItems = new Set(existing.map(row=>row.id));
+            }
           }
           for (const [sid,pid] of items) {
             const [rows] = await conn.query("SELECT sharing.route_item_visible(?,?,?) visible",[actor,sid,pid]);
             if (!rows[0]?.visible) throw new Error("route_item_not_found");
             if (String(owner)!==actor) {
               const [ownerAccess]=await conn.query("SELECT sharing.route_item_visible(?,?,?) visible",[owner,sid,pid]);
-              if(!ownerAccess[0]?.visible)throw new Error("route_item_not_visible_to_owner");
+              if(!ownerAccess[0]?.visible) {
+                // 個別共有は、共同編集で新規追加した本人の道情報にだけ発生する。
+                // 既存項目の共有解除を取り消したり、第三者の情報を再共有したりしない。
+                if(!sid||previousItems.has(sid))throw new Error("route_item_not_visible_to_owner");
+                const [granted] = await conn.query(`SELECT sharing.grant_record(user_id,?,session_id,NULL::bigint) AS shared
+                  FROM tactile.sessions WHERE session_id=?::uuid AND user_id=? AND ended_at IS NOT NULL`,[owner,sid,actor]);
+                if(granted[0]?.shared!==true)throw new Error("route_item_not_visible_to_owner");
+              }
             }
           }
           await conn.query("DELETE FROM sharing.route_items WHERE route_id=?",[routeId]);
