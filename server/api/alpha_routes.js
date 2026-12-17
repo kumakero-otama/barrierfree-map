@@ -48,10 +48,12 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
     if (!pool) return sendJson(res,503,{error:"database_unavailable"});
     try {
       if (req.method === "GET") {
+        const displayOnly = new URL(req.url || "/", "http://localhost").searchParams.get("display") === "1";
         const [routes] = await pool.query(`SELECT r.id::text id,r.name,r.owner_id::text "ownerId",
           u.username "ownerName",u.icon_url "ownerIcon",r.created_at "createdAt",
           (r.owner_id=viewer.id) "canManage",COALESCE(items.payload,'[]'::jsonb) items,
           COALESCE(items.hidden,false) "hasHiddenItems",
+          (display_pref.route_id IS NOT NULL) "showOnMap",
           EXISTS (SELECT FROM sharing.contacts c WHERE c.owner_id=viewer.id AND c.peer_id=r.owner_id AND c.blocked) "ownerBlocked",
           COALESCE((
             SELECT jsonb_agg(jsonb_build_object('id',recipient.user_id::text,'username',recipient.username)
@@ -61,6 +63,8 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
           ),'[]'::jsonb) recipients
           FROM sharing.routes r JOIN login.users u ON u.user_id=r.owner_id
           CROSS JOIN (SELECT ?::bigint AS id) viewer
+          ${displayOnly ? "JOIN" : "LEFT JOIN"} sharing.route_display_preferences display_pref
+            ON display_pref.user_id=viewer.id AND display_pref.route_id=r.id
           LEFT JOIN LATERAL (
             SELECT jsonb_agg(
               CASE WHEN i.session_id IS NOT NULL THEN jsonb_build_object('sessionId',i.session_id,
@@ -85,6 +89,34 @@ module.exports = function createAlphaRoutes({sendJson,pool = createDbPool().pool
       const action = body?.action;
       const rid = positiveId(body?.routeId);
       const peer = positiveId(body?.peerId);
+      if (action === "set-display") {
+        if (!rid || typeof body.enabled !== "boolean") throw new Error("invalid_route");
+        const conn = await pool.getConnection();
+        try {
+          await conn.beginTransaction();
+          // 共有解除・削除のトランザクションと同じ経路のロックを使う。
+          const [visible] = await conn.query(`SELECT 1 FROM sharing.routes r WHERE r.id=?
+            AND (r.owner_id=? OR EXISTS (SELECT FROM sharing.route_grants g
+              WHERE g.route_id=r.id AND g.recipient_id=?)) FOR UPDATE OF r`,[rid,actor,actor]);
+          if (!visible.length) throw new Error("route_not_found");
+          // ロック待ち中に共有が解除された場合にも、新しいスナップショットで拒否する。
+          const [currentAccess] = await conn.query(`SELECT 1 FROM sharing.routes r WHERE r.id=?
+            AND (r.owner_id=? OR EXISTS (SELECT FROM sharing.route_grants g
+              WHERE g.route_id=r.id AND g.recipient_id=?))`,[rid,actor,actor]);
+          if (!currentAccess.length) throw new Error("route_not_found");
+          if (body.enabled) {
+            await conn.query(`INSERT INTO sharing.route_display_preferences(user_id,route_id) VALUES(?,?)
+              ON CONFLICT DO NOTHING RETURNING route_id`,[actor,rid]);
+          } else {
+            await conn.query("DELETE FROM sharing.route_display_preferences WHERE user_id=? AND route_id=?",[actor,rid]);
+          }
+          await conn.commit();
+          return sendJson(res,200,{success:true,id:rid,showOnMap:body.enabled});
+        } catch(error) {
+          await conn.rollback();
+          throw error;
+        } finally { conn.release(); }
+      }
       if (!["create","update","delete","share","unshare"].includes(action) ||
           (action !== "create" && !rid) || (["share","unshare"].includes(action) && !peer)) {
         throw new Error("invalid_route");

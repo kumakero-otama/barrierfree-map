@@ -171,6 +171,14 @@ async function main() {
     assert.equal(owned[0].id,newerRoute.body.id,"latest creation first");
     assert.equal((await call(a,routes,{action:"delete",routeId:newerRoute.body.id})).status,200);
     const original = owned.find(r=>r.id===routeId);
+    const displayRoutes=routes+"?display=1";
+    const setDisplay=(actor,enabled)=>call(actor,routes,{action:"set-display",routeId,enabled});
+    assert.equal(original.showOnMap,false);
+    assert.deepEqual((await call(a,displayRoutes)).body.routes,[]);
+    assert.equal((await setDisplay(b,true)).status,404,"a non-recipient cannot set display preferences");
+    assert.equal((await setDisplay(a,"true")).status,400);
+    assert.deepEqual((await setDisplay(a,true)).body,{success:true,id:routeId,showOnMap:true});
+    assert.deepEqual((await call(a,displayRoutes)).body.routes.map(r=>r.id),[routeId]);
     assert.equal(original.ownerName,prefix+"a");
     assert.ok(Number.isFinite(Date.parse(original.createdAt)));
     assert.equal(original.hasHiddenItems,false);
@@ -195,6 +203,13 @@ async function main() {
     assert.equal((await call(a,routes,{action:"update",routeId,replaceRecipientIds:[b]})).status,200);
     assert.ok(!(await call(c,routes)).body.routes.some(r => r.id === routeId));
     const sharedWithB=(await call(b,routes)).body.routes.find(r=>r.id===routeId);
+    assert.equal(sharedWithB.showOnMap,false,"the owner and recipient have separate preferences");
+    assert.deepEqual((await call(b,displayRoutes)).body.routes,[]);
+    assert.equal((await setDisplay(b,true)).status,200);
+    assert.deepEqual((await call(b,displayRoutes)).body.routes.map(r=>r.id),[routeId]);
+    assert.equal((await setDisplay(a,false)).body.showOnMap,false);
+    assert.deepEqual((await call(a,displayRoutes)).body.routes,[]);
+    assert.deepEqual((await call(b,displayRoutes)).body.routes.map(r=>r.id),[routeId]);
     assert.equal(sharedWithB.items[0].pointId,String(pointId));
     assert.equal(sharedWithB.hasHiddenItems,false);
     const sharedEdit=await call(b,routes,{action:"update",routeId,name:prefix+"共同編集",items:[{pointId},{pointId:after.body.pointId}]});
@@ -216,6 +231,8 @@ async function main() {
     assert.equal((await call(c,sharing+"contact",{kind:"blocked",peerId:a,enabled:false})).status,200);
     assert.equal((await call(a,routes,{action:"update",routeId,replaceRecipientIds:[]})).status,200);
     assert.ok(!(await call(b,routes)).body.routes.some(r => r.id === routeId));
+    assert.deepEqual((await call(b,displayRoutes)).body.routes,[],"checked but revoked routes must not be returned");
+    assert.equal((await setDisplay(b,false)).status,404);
     assert.equal((await call(a,routes,{action:"delete",routeId})).status,200);
     assert.equal((await call(a,detail)).status,200);
     assert.equal((await call(b,sharing+"ungrant",{pointId,peerId:c})).body.removed,false);
